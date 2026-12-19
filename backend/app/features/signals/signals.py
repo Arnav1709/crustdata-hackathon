@@ -18,7 +18,7 @@ from app import crustdata, llm
 from app.categories import CATEGORIES
 from app.config import settings
 from app.events import emit
-from app.models import Shop, Signal
+from app.models import KV, Shop, Signal
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +29,7 @@ FESTIVAL_LEAD_DAYS = 3
 NEWS_MAX_MULTIPLIER = 1.5
 NEWS_MAX_SIGNALS = 3
 NEWS_LOOKBACK_DAYS = 14
+NEWS_TIMEOUT_S = 5.0  # one attempt: a slow web search must not hold up "Simulate 6 am"
 
 RAIN_MM, RAIN_DAYS, RAIN_X = 10.0, 2, 1.2
 RAIN_CATEGORIES = ["ors_hydration", "cold_cough", "mosquito_repellent", "rainwear"]
@@ -302,7 +303,9 @@ def fetch_news(db: Session, shop: Shop) -> list[dict] | None:
         "sources": ["news"],
         "start_date": int(time.time()) - NEWS_LOOKBACK_DAYS * 86400,
     }
-    data = crustdata.post("/web/search/live", body, db=db, shop_id=shop.id, timeout=7.0)
+    data = crustdata.post(
+        "/web/search/live", body, db=db, shop_id=shop.id, timeout=NEWS_TIMEOUT_S, retry=False
+    )
     if data is None and settings.DEMO_MODE:
         data = json.loads((HERE / "fixtures" / "demo_news.json").read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
@@ -381,14 +384,26 @@ def _news_signal(title: str, cats: list[str], x: float, day: date, days: int, it
 
 
 def news_signals(db: Session, shop: Shop, day: date) -> list[dict]:
+    """Cached per (city, day) in kv, so a re-run costs no credits, LLM call or wait."""
     if not shop.city:
         return []
+    key = f"signals.news:{shop.city.strip().lower()}:{day.isoformat()}"
+    cached = db.get(KV, key)
+    db.commit()  # release the write lock before the HTTP calls
+    if cached is not None:
+        return [
+            {**s, "starts": date.fromisoformat(s["starts"]), "ends": date.fromisoformat(s["ends"])}
+            for s in cached.value
+        ]
     items = fetch_news(db, shop)
     db.commit()  # fetch_news emitted crustdata.call; release the lock before the LLM call
     if not items:
         return []
     found = classify_llm(shop, items, day)
-    return classify_rules(shop, items, day) if found is None else found
+    found = classify_rules(shop, items, day) if found is None else found
+    value = [{**s, "starts": s["starts"].isoformat(), "ends": s["ends"].isoformat()} for s in found]
+    db.merge(KV(key=key, value=value))
+    return found
 
 
 # --- rendering ---------------------------------------------------------------------------

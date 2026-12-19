@@ -21,8 +21,9 @@ def post(
     db: Session | None = None,
     shop_id: int | None = None,
     timeout: float = 15.0,
+    retry: bool = True,
 ) -> Any | None:
-    """Parsed JSON (dict or list) or None. One retry on 5xx/timeout, none on 4xx.
+    """Parsed JSON (dict or list) or None. One retry on 5xx/timeout if `retry`, none on 4xx.
 
     With db, emits crustdata.call per attempt once all attempts are done.
     """
@@ -36,14 +37,14 @@ def post(
     url = settings.CRUSTDATA_BASE_URL.rstrip("/") + path
     attempts: list[dict] = []
     try:
-        return _attempt(path, url, body, headers, timeout, attempts)
+        return _attempt(path, url, body, headers, timeout, attempts, 2 if retry else 1)
     finally:
         if db is not None and attempts:
             _log(db, shop_id, attempts)
 
 
-def _attempt(path, url, body, headers, timeout, attempts: list[dict]) -> Any | None:
-    for attempt in range(2):
+def _attempt(path, url, body, headers, timeout, attempts: list[dict], tries: int) -> Any | None:
+    for attempt in range(tries):
         started = time.perf_counter()
         status: int | str
         credits = None
