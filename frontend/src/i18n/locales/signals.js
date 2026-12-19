@@ -6,7 +6,6 @@ export default {
     subtitleNoCity: 'Rain, local news and festivals that move demand. Checked every morning at 6.',
     runNow: 'Run signals now',
     running: 'Checking weather, news and festivals…',
-    queued: 'Checking signals',
     done: 'Signals updated',
     failed: 'Could not check signals',
     kpi: {
@@ -41,7 +40,6 @@ export default {
     subtitleNoCity: 'बारिश, स्थानीय खबरें और त्योहार जो मांग बदलते हैं। हर सुबह 6 बजे जाँच।',
     runNow: 'अभी संकेत जाँचें',
     running: 'मौसम, खबरें और त्योहार जाँच रहे हैं…',
-    queued: 'संकेत जाँच रहे हैं',
     done: 'संकेत अपडेट हो गए',
     failed: 'संकेत जाँच नहीं पाए',
     kpi: {

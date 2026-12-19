@@ -115,6 +115,15 @@ def test_news_classified_by_llm_and_capped(
                     "days": 30,
                 },
                 {"item": 9, "title": "Bad index", "categories": ["fever_pain"], "multiplier": 1.2},
+                {"item": 0, "title": "Zero index", "categories": ["skin_care"], "multiplier": 1.2},
+                {"item": -1, "title": "Negative", "categories": ["digestive"], "multiplier": 1.2},
+                {
+                    "item": 2,
+                    "title": "Not a number",
+                    "categories": ["vitamins"],
+                    "multiplier": "nan",
+                },
+                {"item": 2, "title": "Infinite", "categories": ["diabetes"], "multiplier": 1e999},
             ]
         }
     )
@@ -123,7 +132,7 @@ def test_news_classified_by_llm_and_capped(
     body = json.loads(search.calls[0].request.content)
     assert body["query"] == "Nagpur dengue OR flu OR outbreak"
     assert body["sources"] == ["news"] and body["location"] == "IN"
-    news = db.scalar(select(Signal).where(Signal.kind == "news"))
+    [news] = db.scalars(select(Signal).where(Signal.kind == "news"))
     assert news.title == "Dengue cases rising in Nagpur"
     assert news.multiplier == 1.5
     assert news.categories == ["fever_pain", "mosquito_repellent"]
@@ -171,3 +180,61 @@ def test_open_meteo_failure_and_demo_news_without_key(
     run_signals(db, shop)
     run_jobs()
     assert sorted(titles(db)) == ["Christmas", "Dengue cases rising in Nagpur"]
+    news = db.scalar(select(Signal).where(Signal.kind == "news"))
+    assert news.detail.startswith("[Demo] ") and news.source_text.startswith("[Demo] ")
+    assert news.source_url is None
+
+
+def test_rerun_with_reworded_llm_title_keeps_one_row(
+    db, shop, respx_mock, crustdata_key, fake_llm, run_jobs
+):
+    respx_mock.get(OPEN_METEO).respond(json=weather())
+    respx_mock.post(SEARCH).respond(json=load(DEMO_NEWS))
+    for title in ("Dengue cases rising in Nagpur", "Nagpur dengue surge"):
+        fake_llm.chat_results.append(
+            {
+                "signals": [
+                    {"item": 1, "title": title, "categories": ["fever_pain"], "multiplier": 1.3}
+                ]
+            }
+        )
+    run_signals(db, shop)
+    run_jobs()
+    jobs.enqueue(db, shop.id, "signals.daily", key="manual-2")
+    db.commit()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(signals, "local_today", lambda _shop: DAY)
+        run_jobs()
+    assert titles(db, "news") == ["Dengue cases rising in Nagpur"]
+
+
+def test_keywords_match_whole_words(shop):
+    item = {"title": "Nagpur: diphtheria and dengue cases climb", "snippet": "", "url": None}
+    assert [s["title"] for s in signals.classify_rules(shop, [item], DAY)] == [
+        "Dengue cases rising in Nagpur"
+    ]
+    fluid = {
+        "title": "Nagpur hospitals stock IV fluids, influence of weather",
+        "snippet": "",
+        "url": None,
+    }
+    assert signals.classify_rules(shop, [fluid], DAY) == []
+    flu = {"title": "Nagpur sees more flu cases", "snippet": "", "url": None}
+    assert [s["title"] for s in signals.classify_rules(shop, [flu], DAY)] == [
+        "Flu cases rising in Nagpur"
+    ]
+
+
+def test_weather_uses_shop_timezone(db, shop, respx_mock):
+    shop.timezone = "Asia/Dubai"
+    route = respx_mock.get(OPEN_METEO).respond(json=weather(rain=RAIN))
+    found = signals.weather_signals(db, shop, DAY)
+    assert route.calls[0].request.url.params["timezone"] == "Asia/Dubai"
+    row = Signal(
+        kind="weather",
+        title=found[0]["title"],
+        **{k: found[0][k] for k in ("detail", "categories", "starts", "ends")},
+    )
+    assert signals.detail_hi(row) == "3 दिन ≥ 10 mm बारिश (रवि–मंगल), अधिकतम 31 mm"
+    row.detail = "≥ 10 mm rain on 3 days, up to 31 mm"
+    assert signals.detail_hi(row).endswith("अधिकतम 31 mm")

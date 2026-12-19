@@ -1,5 +1,5 @@
 {
- "_note": "DEMO_MODE fixture in the /web/search/live response shape. Result 1 is illustrative for the demo story; results 2-3 were recorded live on 2026-12-19.",
+ "_note": "DEMO_MODE fixture in the /web/search/live response shape. Result 1 is illustrative ([Demo], no URL); results 2-3 were recorded live on 2026-12-19.",
  "success": true,
  "query": "Nagpur dengue OR flu OR outbreak",
  "timestamp": 1797667211752,
@@ -7,9 +7,9 @@
   {
    "source": "news",
    "position": 1,
-   "title": "Nagpur: Dengue cases rise again after unseasonal rain, NMC steps up fogging",
+   "title": "[Demo] Nagpur: Dengue cases rise again after unseasonal rain, NMC steps up fogging",
    "snippet": "Nagpur recorded 46 new dengue cases this week, up from 19 last week, as stagnant water after unseasonal rain helps mosquitoes breed. Hospitals report more fever patients.",
-   "url": "https://www.google.com/goto?url=nagpur-dengue-cases-rise"
+   "url": null
   },
   {
    "position": 2,

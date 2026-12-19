@@ -22,6 +22,7 @@ export default function SignalCard({ signal, fresh }) {
   const { icon: Icon, tone } = signalMeta(signal)
   const pct = Math.round(((signal.multiplier ?? 1) - 1) * 100)
   const products = signal.affected_products || []
+  const detail = lang === 'hi' && signal.detail_hi ? signal.detail_hi : signal.detail
   const from = formatDate(localDay(signal.starts), lang, DAY)
   const to = formatDate(localDay(signal.ends), lang, DAY)
   const link = isSafeHref(signal.source_url) && /^https?:/i.test(signal.source_url) ? signal.source_url : null
@@ -45,7 +46,7 @@ export default function SignalCard({ signal, fresh }) {
         </div>
       </header>
 
-      {signal.detail && signal.detail !== signal.title && <p className="text-sm leading-snug text-muted">{signal.detail}</p>}
+      {detail && detail !== signal.title && <p className="text-sm leading-snug text-muted">{detail}</p>}
 
       {signal.starts && (
         <p className="flex items-center gap-1.5 text-13 font-semibold">

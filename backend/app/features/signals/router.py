@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import current_shop, get_db
 from app.db import utcnow
-from app.features.signals.signals import local_today, signal_text
+from app.features.signals.signals import detail_hi, local_today, signal_text
 from app.models import Event, Product, Shop, Signal
 
 router = APIRouter(prefix="/api", tags=["signals"])
@@ -25,6 +25,7 @@ class SignalOut(BaseModel):
     title: str
     title_hi: str
     detail: str | None
+    detail_hi: str | None
     categories: list[str]
     multiplier: float
     starts: date | None
@@ -63,6 +64,7 @@ def list_signals(
         SignalOut(
             **{f: getattr(s, f) for f in SignalOut.model_fields if hasattr(s, f)},
             title_hi=signal_text(s, "hi"),
+            detail_hi=detail_hi(s),
             affected_products=[p for c in s.categories or [] for p in by_category.get(c, [])],
         )
         for s in rows
