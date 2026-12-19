@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -17,7 +18,13 @@ GROQ_URL = "https://api.groq.com/openai/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 SARVAM_URL = "https://api.sarvam.ai/speech-to-text"
 
+# Groq's free tier caps each model at 100 requests/day, so a 429 moves on to the next model.
+CHAT_FALLBACKS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
+STT_FALLBACKS = ("whisper-large-v3",)
+
 _client: httpx.Client | None = None
+_exhausted: dict[str, float] = {}  # Groq model -> monotonic time it may be tried again
+_DURATION = re.compile(r"([\d.]+)(ms|h|m|s)")
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
@@ -48,11 +55,16 @@ def parse_json(text: str | None) -> Any | None:
     return None
 
 
-def _post(name: str, url: str, *, timeout: float, **kwargs) -> dict | None:
+def _send(name: str, url: str, *, timeout: float, **kwargs) -> httpx.Response | None:
     try:
-        resp = client().post(url, timeout=timeout, **kwargs)
+        return client().post(url, timeout=timeout, **kwargs)
     except httpx.HTTPError as exc:
         log.warning("%s call failed: %s", name, type(exc).__name__)
+        return None
+
+
+def _json(name: str, resp: httpx.Response | None) -> dict | None:
+    if resp is None:
         return None
     if resp.status_code >= 400:
         log.warning("%s call failed: HTTP %s", name, resp.status_code)
@@ -64,17 +76,69 @@ def _post(name: str, url: str, *, timeout: float, **kwargs) -> dict | None:
         return None
 
 
+def _post(name: str, url: str, *, timeout: float, **kwargs) -> dict | None:
+    return _json(name, _send(name, url, timeout=timeout, **kwargs))
+
+
+def _seconds(value: str | None) -> float:
+    """Groq reset headers: "7.66s", "2m59.56s", "1h2m3s", "250ms"; retry-after is plain seconds."""
+    if not value:
+        return 0.0
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    scale = {"h": 3600, "m": 60, "s": 1, "ms": 0.001}
+    return sum(float(n) * scale[unit] for n, unit in _DURATION.findall(value))
+
+
+def _rate_limited(model: str, headers: httpx.Headers) -> None:
+    wait = _seconds(headers.get("retry-after"))
+    if headers.get("x-ratelimit-remaining-requests") == "0":
+        wait = max(wait, _seconds(headers.get("x-ratelimit-reset-requests")))
+    wait = wait or 60.0
+    _exhausted[model] = time.monotonic() + wait
+    log.warning("groq %s rate-limited; skipping it for %.0f s", model, wait)
+
+
+def _groq(name: str, path: str, models: list[str], timeout: float, request) -> dict | None:
+    """First model that isn't rate-limited; a 429 moves on to the next within the same timeout."""
+    deadline = time.monotonic() + timeout
+    for model in models:
+        if _exhausted.get(model, 0.0) > time.monotonic():
+            continue
+        left = deadline - time.monotonic()
+        if left < 0.2:
+            break
+        resp = _send(name, f"{GROQ_URL}{path}", timeout=left, **request(model))
+        if resp is not None and resp.status_code == 429:
+            _rate_limited(model, resp.headers)
+            continue
+        return _json(f"{name} {model}", resp)
+    return None
+
+
+def _models(first: str, fallbacks: tuple[str, ...]) -> list[str]:
+    return [first, *(m for m in fallbacks if m != first)]
+
+
 def _groq_chat(system: str, user: str, timeout: float) -> Any | None:
-    body = {
-        "model": settings.GROQ_LLM_MODEL,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    }
-    headers = {"authorization": f"Bearer {settings.GROQ_API_KEY}"}
-    data = _post(
-        "groq chat", f"{GROQ_URL}/chat/completions", timeout=timeout, json=body, headers=headers
-    )
+    def request(model: str) -> dict:
+        body = {
+            "model": model,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        if model.startswith("openai/gpt-oss"):
+            body["reasoning_effort"] = "low"
+        return {"json": body, "headers": {"authorization": f"Bearer {settings.GROQ_API_KEY}"}}
+
+    models = _models(settings.GROQ_LLM_MODEL, CHAT_FALLBACKS)
+    data = _groq("groq chat", "/chat/completions", models, timeout, request)
     try:
         return parse_json(data["choices"][0]["message"]["content"]) if data else None
     except (KeyError, IndexError, TypeError):
@@ -136,20 +200,22 @@ def transcribe(
     timeout: float = 4.0,
     model: str | None = None,
 ) -> str | None:
-    """Groq Whisper, then Sarvam if keyed, then (DEMO_MODE) the recorded transcript."""
+    """Groq Whisper (next model on a 429), Sarvam if keyed, then (DEMO_MODE) the recording."""
     text = None
     if settings.GROQ_API_KEY:
-        form = {"model": model or settings.GROQ_STT_MODEL, "language": language, "temperature": "0"}
-        if prompt:
-            form["prompt"] = prompt
-        data = _post(
-            "groq stt",
-            f"{GROQ_URL}/audio/transcriptions",
-            timeout=timeout,
-            data=form,
-            files={"file": (filename, audio)},
-            headers={"authorization": f"Bearer {settings.GROQ_API_KEY}"},
-        )
+
+        def request(model: str) -> dict:
+            form = {"model": model, "language": language, "temperature": "0"}
+            if prompt:
+                form["prompt"] = prompt
+            return {
+                "data": form,
+                "files": {"file": (filename, audio)},
+                "headers": {"authorization": f"Bearer {settings.GROQ_API_KEY}"},
+            }
+
+        models = [model] if model else _models(settings.GROQ_STT_MODEL, STT_FALLBACKS)
+        data = _groq("groq stt", "/audio/transcriptions", models, timeout, request)
         text = (data or {}).get("text")
     if not text and settings.SARVAM_API_KEY:
         data = _post(
