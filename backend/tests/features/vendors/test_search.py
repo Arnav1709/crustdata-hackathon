@@ -143,6 +143,29 @@ def test_saved_suppliers_come_first(
     assert len(crust.bodies[search.CONTACT_ENRICH]) <= search.MAX_CONTACT_CALLS
 
 
+def test_skipped_lookups_are_not_cached_as_phoneless(
+    chat, inbound, run_jobs, db, shop, paracetamol, make_product, crust
+):
+    db.add(
+        Vendor(
+            shop_id=shop.id,
+            name="Old Faithful Agencies",
+            phone="+919000000199",
+            is_supplier=True,
+            source="saved",
+            categories=["fever_pain"],
+        )
+    )
+    db.commit()
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    odomos = make_product(name="Odomos cream", category="mosquito_repellent", unit="tube")
+    chat(inbound("callback", action=f"vendors.find:{odomos.id}"))
+    run_jobs()
+    asked = db.scalars(select(QuoteRequest).where(QuoteRequest.product_id == odomos.id)).all()
+    assert len(asked) == 5
+
+
 def test_search_speed_with_mocked_latency(chat, inbound, run_jobs, paracetamol, crust):
     crust.latency = 0.3
     started = time.perf_counter()

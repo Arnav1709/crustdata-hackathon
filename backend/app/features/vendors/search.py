@@ -277,15 +277,20 @@ def discover(
         db.commit()
 
         budget = MAX_CONTACT_CALLS - stats["contact_calls"]
+        tried: set[str] = set()
         if lookup and len(got) < need and budget > 0:
             ids = [int(c["id"]) for c in lookup]
             people = _call(PERSON_SEARCH, person_body(ids), shop.id, fixture)
-            queue = contact_queue(lookup, parse_people(people or {}))
-            stats["contact_calls"] += _enrich(
-                db, shop, product, queue, group, radius, fixture, got, need, budget
-            )
+            if people is not None:
+                by_company = parse_people(people)
+                tried = {c["id"] for c in lookup if c["id"] not in by_company}
+                queue = contact_queue(lookup, by_company)
+                stats["contact_calls"] += _enrich(
+                    db, shop, product, queue, group, radius, fixture, got, need, budget, tried
+                )
+        # Cached as phoneless only when really looked up; skipped ones stay unknown.
         for company in lookup:
-            if company["id"] not in got:
+            if company["id"] in tried and company["id"] not in got:
                 _save(db, shop, product, company, group, radius, fixture, None)
         db.commit()
         if len(got) >= need:
@@ -298,7 +303,7 @@ def discover(
     return Result([], source=source, radius_km=searched, stats=stats)
 
 
-def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget) -> int:
+def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget, tried) -> int:
     """Contact lookups, POOL at a time; each vendor is saved and announced as its phone arrives."""
     calls = 0
     items = iter(queue)
@@ -323,6 +328,7 @@ def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget)
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
                 company, person = pending.pop(fut)
+                tried.add(company["id"])
                 phone = parse_phone(fut.result())
                 if phone and company["id"] not in got:
                     got.add(company["id"])

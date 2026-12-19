@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.agent.types import Button, Reply
 from app.db import utcnow
 from app.events import emit
+from app.features.vendors.whatsapp import wa_link
 from app.models import Product, QuoteRequest, Sale, Shop, Vendor
 
 EXPIRE_HOURS = 48
@@ -106,13 +107,6 @@ def days_left(db: Session, product: Product) -> float | None:
 
 
 # --- links ----------------------------------------------------------------------------------
-
-
-def wa_link(phone: str | None, text: str) -> str | None:
-    digits = re.sub(r"\D", "", phone or "")
-    if not 10 <= len(digits) <= 15:
-        return None
-    return f"https://wa.me/{digits}?text={urlquote(text, safe='')}"
 
 
 def upi_link(vpa: str, name: str, amount: float, note: str) -> str:
