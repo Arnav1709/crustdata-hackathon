@@ -1,0 +1,156 @@
+import hashlib
+import json
+import logging
+
+import httpx
+import pytest
+
+from app import crustdata, llm
+from app.config import settings
+from app.models import Event
+
+GROQ_CHAT = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_STT = "https://api.groq.com/openai/v1/audio/transcriptions"
+CRUST = "https://api.crustdata.com/company/search"
+
+
+def groq_reply(content: str) -> httpx.Response:
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+def gemini_reply(text: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "steps": [
+                {"type": "thought"},
+                {"type": "model_output", "content": [{"type": "text", "text": text}]},
+            ]
+        },
+    )
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    for name in ("GROQ_API_KEY", "GEMINI_API_KEY", "CRUSTDATA_API_KEY"):
+        monkeypatch.setattr(settings, name, f"secret-{name}")
+
+
+def test_no_keys_means_none_and_no_calls(respx_mock):
+    assert llm.chat_json("s", "u") is None
+    assert llm.vision_json("p", b"img", "image/png") is None
+    assert llm.transcribe(b"ogg", "a.ogg") is None
+    assert crustdata.post("/company/search", {}) is None
+    assert respx_mock.calls.call_count == 0
+
+
+def test_chat_json_groq(keys, respx_mock):
+    route = respx_mock.post(GROQ_CHAT).mock(return_value=groq_reply('{"items": [1]}'))
+    assert llm.chat_json("sys", "user") == {"items": [1]}
+    body = json.loads(route.calls[0].request.content)
+    assert body["temperature"] == 0 and body["response_format"] == {"type": "json_object"}
+    assert route.calls[0].request.headers["authorization"] == "Bearer secret-GROQ_API_KEY"
+
+
+def test_chat_json_falls_back_to_gemini_on_timeout(keys, respx_mock):
+    respx_mock.post(GROQ_CHAT).mock(side_effect=httpx.ReadTimeout("slow"))
+    gemini = respx_mock.post(llm.GEMINI_URL).mock(
+        return_value=gemini_reply('```json\n{"a": 1}\n```')
+    )
+    assert llm.chat_json("sys", "user") == {"a": 1}
+    assert gemini.calls[0].request.headers["x-goog-api-key"] == "secret-GEMINI_API_KEY"
+    assert "key=" not in str(gemini.calls[0].request.url)
+
+
+def test_chat_json_timeout_everywhere_is_none(keys, respx_mock, caplog):
+    respx_mock.post(GROQ_CHAT).mock(side_effect=httpx.ConnectTimeout("x"))
+    respx_mock.post(llm.GEMINI_URL).mock(return_value=httpx.Response(503))
+    with caplog.at_level(logging.INFO):
+        assert llm.chat_json("s", "u") is None
+    assert "secret" not in caplog.text
+
+
+def test_parse_json_tolerates_think_and_fences():
+    assert llm.parse_json('<think>hmm</think>{"x": 2}') == {"x": 2}
+    assert llm.parse_json('Sure! {"x": 3} done') == {"x": 3}
+    assert llm.parse_json("not json") is None
+
+
+def test_vision_json_sends_inline_image(keys, respx_mock):
+    route = respx_mock.post(llm.GEMINI_URL).mock(return_value=gemini_reply('{"rows": []}'))
+    assert llm.vision_json("read", b"\x89PNG", "image/png") == {"rows": []}
+    parts = json.loads(route.calls[0].request.content)["input"]
+    assert parts[1] == {"type": "image", "data": "iVBORw==", "mime_type": "image/png"}
+
+
+def test_transcribe_groq_hindi(keys, respx_mock):
+    route = respx_mock.post(GROQ_STT).mock(
+        return_value=httpx.Response(200, json={"text": " पीसीएम बारह "})
+    )
+    assert llm.transcribe(b"ogg", "a.ogg") == "पीसीएम बारह"
+    sent = route.calls[0].request.content
+    assert b'name="language"\r\n\r\nhi' in sent and b'name="prompt"' not in sent
+
+
+def test_transcribe_recorded_fallback_in_demo_mode(monkeypatch, respx_mock):
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    audio = b"fake ogg bytes"
+    demo = settings.DATA_DIR / "demo"
+    demo.mkdir(parents=True)
+    (demo / "recorded.json").write_text(
+        json.dumps({hashlib.sha256(audio).hexdigest(): {"transcript": "ORS 8 bika"}})
+    )
+    assert llm.transcribe(audio, "a.ogg") == "ORS 8 bika"
+    assert llm.transcribe(b"other", "b.ogg") is None
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    assert llm.transcribe(audio, "a.ogg") is None
+
+
+def test_crustdata_success_logs_call_with_credits(keys, respx_mock, db, shop):
+    route = respx_mock.post(CRUST).mock(
+        return_value=httpx.Response(200, json={"companies": []}, headers={"x-credits-used": "3"})
+    )
+    assert crustdata.post("/company/search", {"q": 1}, db=db, shop_id=shop.id) == {"companies": []}
+    headers = route.calls[0].request.headers
+    assert headers["x-api-version"] == "2025-11-01"
+    assert headers["authorization"] == "Bearer secret-CRUSTDATA_API_KEY"
+    db.commit()
+    event = db.query(Event).filter_by(type="crustdata.call").one()
+    assert event.payload["path"] == "/company/search"
+    assert (event.payload["status"], event.payload["credits"]) == (200, 3.0)
+
+
+def test_crustdata_retries_once_on_5xx(keys, respx_mock):
+    route = respx_mock.post(CRUST).mock(
+        side_effect=[httpx.Response(502), httpx.Response(200, json={"ok": True})]
+    )
+    assert crustdata.post("/company/search", {}) == {"ok": True}
+    assert route.call_count == 2
+
+
+def test_crustdata_timeout_twice_is_none(keys, respx_mock):
+    route = respx_mock.post(CRUST).mock(side_effect=httpx.ReadTimeout("slow"))
+    assert crustdata.post("/company/search", {}) is None
+    assert route.call_count == 2
+
+
+def test_crustdata_402_not_retried(keys, respx_mock, caplog):
+    route = respx_mock.post(CRUST).mock(return_value=httpx.Response(402, json={"error": "credits"}))
+    with caplog.at_level(logging.INFO):
+        assert crustdata.post("/company/search", {}) is None
+    assert route.call_count == 1
+    assert "secret" not in caplog.text
+
+
+def test_httpx_request_urls_not_logged():
+    from app.main import configure_logging
+
+    configure_logging()
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_gemini_fallback_gets_its_own_longer_timeout(keys, respx_mock):
+    respx_mock.post(GROQ_CHAT).mock(return_value=httpx.Response(500))
+    gemini = respx_mock.post(llm.GEMINI_URL).mock(return_value=gemini_reply('{"a": 1}'))
+    assert llm.chat_json("s", "u", timeout=2.5) == {"a": 1}
+    assert gemini.calls[0].request.extensions["timeout"]["read"] == llm.GEMINI_FALLBACK_TIMEOUT
