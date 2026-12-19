@@ -192,3 +192,23 @@ def test_alerts_check_job_is_scoped_to_shop(db, shop, make_product, run_jobs):
     run_jobs()
     keys = [j.key for j in db.scalars(select(Job).where(Job.job_type == "alerts.stockout"))]
     assert keys == [f"{pcm.id}:{local_today(shop)}"]
+
+
+def test_alerts_off_until_first_daily_sales(
+    db, shop, make_product, make_sales, run_jobs, events_of
+):
+    pcm = make_product(stock_qty=20, lead_time_days=3)
+    make_sales(pcm, days=30, base=10)
+    shop.meta = {"alerts_enabled": False}
+    jobs.enqueue(db, shop.id, "alerts.morning", key="manual-1", payload={})
+    check(db, shop)
+    run_jobs()
+    assert events_of("alert.raised") == []
+    assert chat_out(events_of) == []
+
+    shop.meta = {"alerts_enabled": True}
+    check(db, shop, key="after-upload")
+    run_jobs()
+    assert [(a["kind"], a.get("product_id")) for a in events_of("alert.raised")] == [
+        ("stockout", pcm.id)
+    ]

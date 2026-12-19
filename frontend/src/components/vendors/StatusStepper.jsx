@@ -3,7 +3,7 @@ import { useT } from '../../i18n'
 import Badge from '../ui/Badge'
 import { cx } from '../ui/cx'
 
-const STEPS = ['sent', 'replied', 'approved', 'ordered', 'paid']
+const STEPS = ['sent', 'replied', 'approved', 'ordered', 'paid', 'delivered']
 
 export default function StatusStepper({ status }) {
   const { t } = useT()
@@ -15,8 +15,8 @@ export default function StatusStepper({ status }) {
     <div className="flex items-center gap-2">
       <ol className="flex items-center" aria-label={t('vendors.quotes.progress')}>
         {STEPS.map((s, i) => {
-          const done = i < at || status === 'paid'
-          const current = i === at && status !== 'paid'
+          const done = i < at || status === 'delivered'
+          const current = i === at && status !== 'delivered'
           return (
             <li key={s} className="flex items-center" aria-current={current ? 'step' : undefined} title={t(`vendors.step.${s}`)}>
               {i > 0 && <span aria-hidden className={cx('h-0.5 w-2.5', i <= at ? 'bg-ink' : 'bg-ink/20')} />}

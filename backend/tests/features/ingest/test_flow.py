@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
+from app.config import settings
 from app.features.ingest import extract, service
 from app.models import (
     Job,
@@ -486,3 +487,20 @@ def test_batch_member_id_resolves_to_the_batch(
     assert (
         client.post(f"/api/uploads/{ids[2]}/confirm", json={}, headers=headers).status_code == 409
     )
+
+
+def test_first_daily_sales_turns_alerts_on_with_one_shortage_message(
+    db, shop, send_file, run_jobs, billing_pdf, make_product, make_sales, events_of, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    pcm = make_product(name="Paracetamol 500mg", stock_qty=25, unit_cost=11.0)
+    make_sales(pcm, days=60, base=10)
+    shop.meta = {"alerts_enabled": False}  # as left by onboarding
+    db.commit()
+    send_file(billing_pdf([("1001", date.today(), [("Paracetamol 500mg", 5, 15.0)])]), "eod.pdf")
+    run_jobs()
+    db.refresh(shop)
+    assert shop.meta == {"alerts_enabled": True}
+    [alert] = events_of("alert.raised")  # one summary instead of per-product stockout alerts
+    assert alert["product_ids"] == [pcm.id]
+    assert "Likely to run out" in alert["text"] and "Mahesh Traders" in alert["text"]

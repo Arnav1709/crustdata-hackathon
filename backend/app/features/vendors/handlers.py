@@ -4,7 +4,7 @@ import html
 
 from app.agent.registry import action, expect, handler
 from app.agent.types import Button, Ctx, Reply
-from app.features.vendors import quotes, replies
+from app.features.vendors import orders, quotes, replies
 from app.features.vendors.jobs import search_running, start_search
 from app.models import Product, QuoteRequest, Vendor
 
@@ -321,8 +321,8 @@ def pay(ctx: Ctx, args: list[str]) -> list[Reply]:
 
 
 def _pay_reply(ctx: Ctx, q: QuoteRequest, vendor: Vendor) -> Reply:
-    product = ctx.db.get(Product, q.product_id)
-    link = quotes.quote_upi_link(q, vendor, product)
+    # Telegram rejects upi:// buttons, so the button opens the pay page, which opens UPI.
+    link = orders.pay_url(q)
     text = ctx.t(
         f"Pay <b>{quotes.money(q.total)}</b> to {html.escape(vendor.name)} "
         f"(<code>{html.escape(vendor.upi_vpa)}</code>) in your UPI app, or scan the QR on the "
@@ -382,6 +382,47 @@ def paid(ctx: Ctx, args: list[str]) -> list[Reply]:
         Reply(
             ctx.t(
                 f"Marked paid: {quotes.money(q.total)} ✓", f"भुगतान दर्ज: {quotes.money(q.total)} ✓"
+            )
+        )
+    ]
+
+
+@action("orders.buy")
+def buy(ctx: Ctx, args: list[str]) -> list[Reply]:
+    product = ctx.owned(Product, args[0] if args else 0)
+    vendor = ctx.owned(Vendor, args[1] if len(args) > 1 else 0)
+    qty = (_float(args[2]) if len(args) > 2 else None) or quotes.default_quantity(ctx.db, product)
+    order = orders.create_order(ctx.db, ctx.shop, product, vendor, qty)
+    if order is None:
+        return [
+            Reply(
+                ctx.t(
+                    f"{html.escape(vendor.name)} has no price for {html.escape(product.name)}.",
+                    f"{html.escape(vendor.name)} के पास {html.escape(product.name)} का रेट नहीं है।",
+                )
+            )
+        ]
+    return [orders.pay_reply(ctx.db, ctx.shop, order)]
+
+
+@action("orders.received")
+def received(ctx: Ctx, args: list[str]) -> list[Reply]:
+    order = ctx.owned(QuoteRequest, args[0] if args else 0)
+    product = ctx.db.get(Product, order.product_id)
+    try:
+        changed = orders.mark_delivered(ctx.db, order, source="text")
+    except quotes.IllegalTransition as exc:
+        return [_illegal(ctx, exc)]
+    if not changed:
+        return [Reply(ctx.t("Already marked received ✓", "पहले ही दर्ज है ✓"))]
+    amount = quotes.qty_text(order.quantity, product.unit)
+    return [
+        Reply(
+            ctx.t(
+                f"📦 Received: {html.escape(product.name)} +{amount} "
+                f"(now {quotes.qty_text(product.stock_qty, product.unit)}).",
+                f"📦 माल आ गया: {html.escape(product.name)} +{amount} "
+                f"(अब {quotes.qty_text(product.stock_qty, product.unit)})।",
             )
         )
     ]

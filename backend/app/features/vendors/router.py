@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.agent import outbox
 from app.api.deps import current_shop, get_db
-from app.features.vendors import quotes, replies
+from app.features.vendors import catalog, orders, quotes, replies
 from app.features.vendors.jobs import search_running, start_search
 from app.models import Product, QuoteRequest, Shop, Vendor
 
 vendors_router = APIRouter(prefix="/api/vendors", tags=["vendors"])
 quotes_router = APIRouter(prefix="/api/quotes", tags=["quotes"])
+# Not shop-scoped: the unguessable token is the credential (opened on the shopkeeper's phone).
+pay_router = APIRouter(prefix="/api/pay", tags=["pay"])
 
 
 class VendorOut(BaseModel):
@@ -52,7 +54,7 @@ class ReplyIn(BaseModel):
 
 
 class ActionIn(BaseModel):
-    action: Literal["approve", "confirm", "cancel", "paid"]
+    action: Literal["approve", "confirm", "cancel", "paid", "delivered"]
 
 
 class QuoteOut(BaseModel):
@@ -74,6 +76,50 @@ class QuoteOut(BaseModel):
     ordered_at: datetime | None
     paid_at: datetime | None
     expires_at: datetime | None
+    eta: datetime | None
+    pay_url: str | None
+
+
+class PriceVendor(BaseModel):
+    id: int
+    name: str
+    contact_name: str | None
+    lead_hours: int
+
+
+class PriceRow(BaseModel):
+    product_id: int
+    name: str
+    unit: str
+    days_left: float | None
+    prices: dict[int, float]
+
+
+class PriceListOut(BaseModel):
+    vendors: list[PriceVendor]
+    items: list[PriceRow]
+
+
+class PayItem(BaseModel):
+    name: str
+    unit: str | None
+    quantity: float
+    price_per_unit: float | None
+    total: float | None
+
+
+class PayOut(BaseModel):
+    ref: str
+    status: str
+    shop_name: str | None
+    language: str
+    vendor: dict
+    items: list[PayItem]
+    amount: float | None
+    payee: str
+    eta: datetime
+    eta_text: str
+    upi_link: str | None
 
 
 def _vendor_out(v: Vendor) -> VendorOut:
@@ -115,6 +161,8 @@ def _quote_out(db: Session, shop: Shop, q: QuoteRequest, left: dict) -> QuoteOut
         ordered_at=q.ordered_at,
         paid_at=q.paid_at,
         expires_at=q.expires_at,
+        eta=orders.eta(q),
+        pay_url=orders.pay_url(q) if (q.meta or {}).get("pay_token") else None,
     )
 
 
@@ -134,6 +182,37 @@ def list_vendors(shop: Shop = Depends(current_shop), db: Session = Depends(get_d
 def _ordered(rows) -> list[Vendor]:
     return sorted(
         rows, key=lambda v: (not v.is_supplier, not v.phone, (v.meta or {}).get("rank", 999), v.id)
+    )
+
+
+@vendors_router.get("/prices", response_model=PriceListOut)
+def price_list(shop: Shop = Depends(current_shop), db: Session = Depends(get_db)):
+    """Demo catalog prices per item, items that run out soonest first."""
+    vendors = catalog.vendors(db, shop)
+    items = []
+    for p in db.scalars(select(Product).where(Product.shop_id == shop.id)) if vendors else []:
+        prices = {v.id: catalog.price(v, p) for v in vendors}
+        items.append(
+            PriceRow(
+                product_id=p.id,
+                name=p.name,
+                unit=p.unit,
+                days_left=quotes.days_left(db, p),
+                prices={k: v for k, v in prices.items() if v is not None},
+            )
+        )
+    items.sort(key=lambda r: (r.days_left is None, r.days_left or 0, r.name))
+    return PriceListOut(
+        vendors=[
+            PriceVendor(
+                id=v.id,
+                name=v.name,
+                contact_name=v.contact_name,
+                lead_hours=catalog.lead_hours(v),
+            )
+            for v in vendors
+        ],
+        items=items,
     )
 
 
@@ -234,6 +313,8 @@ def quote_action(
             quotes.confirm(db, shop, q, vendor, product)
         elif body.action == "cancel":
             quotes.cancel(db, q)
+        elif body.action == "delivered":
+            orders.mark_delivered(db, q, source="web")
         else:
             quotes.mark_paid(db, q)
     except quotes.IllegalTransition as exc:
@@ -253,6 +334,31 @@ def upi_qr(quote_id: int, shop: Shop = Depends(current_shop), db: Session = Depe
     return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
+def _pay_order(db: Session, token: str) -> QuoteRequest:
+    order = orders.by_token(db, token)
+    if order is None:
+        raise HTTPException(404, "payment link not found")
+    return order
+
+
+@pay_router.get("/{token}", response_model=PayOut)
+def get_payment(token: str, db: Session = Depends(get_db)):
+    return orders.pay_view(db, _pay_order(db, token))
+
+
+@pay_router.post("/{token}/confirm", response_model=PayOut)
+def confirm_payment(token: str, db: Session = Depends(get_db)):
+    """Demo confirmation (no UPI callback): marks paid and places the order once."""
+    order = _pay_order(db, token)
+    try:
+        orders.confirm_payment(db, order)
+    except quotes.IllegalTransition as exc:
+        raise HTTPException(409, f"order is {exc.current}") from exc
+    db.commit()
+    return orders.pay_view(db, order)
+
+
 router = APIRouter()
 router.include_router(vendors_router)
 router.include_router(quotes_router)
+router.include_router(pay_router)

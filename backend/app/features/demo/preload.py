@@ -41,6 +41,7 @@ def preload(db: Session, *, reset: bool = True, today: date | None = None) -> Sh
     _add_products(db, shop, today)
     _add_vendors_and_signals(db, shop, today)
     jobs.enqueue(db, shop.id, "forecast.refresh", payload={"product_ids": None})
+    jobs.enqueue(db, shop.id, "vendors.seed_demo", payload={"order": True})
     db.flush()
     return shop
 
@@ -69,6 +70,7 @@ def _set_profile(db: Session, shop: Shop) -> None:
     shop.onboarding_step = "done"
     shop.chat_state = {}
     shop.is_demo = True
+    shop.meta = {**(shop.meta or {}), "alerts_enabled": True}
 
 
 def _add_products(db: Session, shop: Shop, today: date) -> dict[str, Product]:

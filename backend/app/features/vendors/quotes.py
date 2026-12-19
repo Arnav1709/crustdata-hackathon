@@ -24,7 +24,8 @@ TRANSITIONS = {
     "sent": {"replied", "cancelled", "expired"},
     "replied": {"replied", "approved", "cancelled"},
     "approved": {"replied", "ordered", "cancelled"},  # back to replied when another is approved
-    "ordered": {"paid"},
+    "ordered": {"paid", "delivered"},
+    "paid": {"delivered"},
 }
 VPA = re.compile(r"^[\w.\-]{2,256}@[A-Za-z]{2,64}$")
 
