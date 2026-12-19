@@ -2,12 +2,7 @@ import { CalendarClock, IndianRupee, Package, TriangleAlert } from 'lucide-react
 import { useT } from '../../i18n'
 import { formatINR, formatQty } from '../../lib/format'
 import StatCard from '../ui/StatCard'
-
-function isLow(p) {
-  if (p.days_to_stockout != null) return p.days_to_stockout <= (p.lead_time_days ?? 3) + 1
-  if (p.reorder_point != null) return p.stock_qty <= p.reorder_point
-  return p.stock_qty <= 0
-}
+import { isLow } from './stockLevel'
 
 export default function KpiStrip({ products, loading }) {
   const { t, lang } = useT()
