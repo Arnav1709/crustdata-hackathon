@@ -7,15 +7,12 @@ test('blank shop onboards in the web chat: stock PDF, sales XLSX, done', async (
   await expect(chatOf(page).getByText('Say namaste')).toBeVisible()
 
   await say(page, '/start')
-  await expect(bubble(page, 'mobile number')).toBeVisible()
-  await say(page, '9876500011')
-  await expect(bubble(page, "shop's name")).toBeVisible()
-  await say(page, 'Sharma Medicos')
-  await chatOf(page).getByRole('button', { name: /Medical \/ pharmacy/ }).click()
-  await expect(bubble(page, 'type your city')).toBeVisible()
-  await say(page, 'Pune')
   await chatOf(page).getByRole('button', { name: 'English' }).click()
-  await expect(bubble(page, 'send your current stock list')).toBeVisible()
+  await expect(bubble(page, 'What kind of shop do you have?')).toBeVisible()
+  await chatOf(page).getByRole('button', { name: /Medicine \/ pharmacy/ }).click()
+  await expect(bubble(page, 'name and city')).toBeVisible()
+  await say(page, 'Sharma Medicos, Pune')
+  await expect(bubble(page, 'is set up!')).toBeVisible({ timeout: 10_000 })
   await shot(page, '13-onboarding-profile')
 
   await sendDemoFile(page, 'Stock list (PDF)')
@@ -29,10 +26,10 @@ test('blank shop onboards in the web chat: stock PDF, sales XLSX, done', async (
   const sales = bubble(page, 'Sales history')
   await expect(sales).toContainText('90 days', { timeout: 30_000 })
   await sales.getByRole('button', { name: /Confirm/ }).click()
-  await expect(bubble(page, "Done. I'll message you every morning at 8.")).toBeVisible({ timeout: 15_000 })
+  await expect(bubble(page, 'forecast is ready')).toBeVisible({ timeout: 20_000 })
   // The forecast from the sales history reaches Stock levels: low stock first.
   await expect(page.locator('[data-testid^="stock-row-"]').first()).toContainText(/Dolo 650|Paracetamol 500mg/, { timeout: 10_000 })
-  await shot(page, '15-onboarding-done', bubble(page, "Done. I'll message you every morning at 8."))
+  await shot(page, '15-onboarding-done', bubble(page, 'forecast is ready'))
 
   await page.goto('/inventory')
   await expect(page.getByText('Paracetamol 500mg').first()).toBeVisible()
