@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from app.config import settings
-from app.features.onboarding import geo, handlers
+from app.features.onboarding import geo
 from app.features.onboarding.handlers import parse_phone
 from app.models import Event, Shop
 
@@ -197,7 +197,7 @@ def test_demo_takeover_needs_link_code(chat, inbound, db, monkeypatch):
         chat(tg(inbound, "command", text=text, chat_id="666"))
         db.refresh(demo)
         assert demo.telegram_chat_id == "1"
-    monkeypatch.setattr(handlers.demo_settings, "DEMO_LINK_CODE", "s3cret")
+    monkeypatch.setattr(settings, "DEMO_LINK_CODE", "s3cret")
     chat(tg(inbound, "command", text="/start demo-wrong", chat_id="666"))
     db.refresh(demo)
     assert demo.telegram_chat_id == "1"

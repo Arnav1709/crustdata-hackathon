@@ -20,6 +20,7 @@ load_features()
 SECRET_FIELDS = [name for name in Settings.model_fields if name.endswith(("_KEY", "_TOKEN"))] + [
     "WHATSAPP_PHONE_ID",
     "WHATSAPP_APP_SECRET",
+    "DEMO_LINK_CODE",
 ]
 
 

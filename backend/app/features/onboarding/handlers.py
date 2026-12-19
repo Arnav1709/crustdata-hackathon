@@ -4,26 +4,16 @@ import hmac
 import html
 import re
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import func, select
 
 from app.agent import outbox
 from app.agent.registry import action, expect, handler
 from app.agent.types import Button, Ctx, Reply
-from app.config import REPO_ROOT, settings
+from app.config import settings
 from app.events import emit
 from app.features.onboarding import geo
 from app.models import Product, Shop
 
-
-class DemoSettings(BaseSettings):
-    """Read like app.config.settings; kept here because config.py is a platform file."""
-
-    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
-    DEMO_LINK_CODE: str = ""
-
-
-demo_settings = DemoSettings()
 STEPS = ["phone", "name", "type", "location", "language"]
 ALL_KINDS = {"command", "text", "voice", "audio", "document", "photo", "contact", "location"}
 SHOP_TYPES = {
@@ -206,7 +196,7 @@ def _link_demo(ctx: Ctx, arg: str) -> list[Reply] | None:
     en, hi = f"Linked to the demo shop <b>{name}</b>.", f"डेमो दुकान <b>{name}</b> से जुड़ गए।"
     if demo.id == ctx.shop.id:
         return _resume(ctx, en, hi)
-    code = demo_settings.DEMO_LINK_CODE
+    code = settings.DEMO_LINK_CODE
     takeover = bool(code) and hmac.compare_digest(arg.encode(), f"demo-{code}".encode())
     if demo.telegram_chat_id and not takeover:
         return None

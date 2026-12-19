@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""  # empty = sqlite:///<DATA_DIR>/app.db
 
     DEMO_MODE: bool = False
+    DEMO_LINK_CODE: str = ""  # `/start demo-<code>` moves the demo shop to another Telegram chat
     TIMEZONE: str = "Asia/Kolkata"
     SIGNALS_HOUR: int = 6
     MORNING_SUMMARY_HOUR: int = 8
