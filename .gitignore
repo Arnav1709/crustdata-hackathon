@@ -6,3 +6,8 @@ data/app.db*
 data/uploads/
 .claude/worktrees/
 .DS_Store
+frontend/dist
+test-results/
+playwright-report/
+.pytest_cache/
+.ruff_cache/
