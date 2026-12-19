@@ -1,4 +1,5 @@
-import { NavLink } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { NavLink, useLocation } from 'react-router-dom'
 import { useT } from '../../i18n'
 import { cx } from '../ui/cx'
 import { NAV } from './nav'
@@ -46,8 +47,16 @@ export default function Sidebar() {
 
 export function MobileNav() {
   const { t } = useT()
+  const { pathname } = useLocation()
+  const ref = useRef(null)
+  // Deep links land on pages past the fold of this strip: bring the active one into view.
+  useEffect(() => {
+    const nav = ref.current
+    const active = nav?.querySelector('[aria-current="page"]')
+    if (active) nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
+  }, [pathname])
   return (
-    <nav aria-label={t('common.nav.label')} className="flex gap-1 overflow-x-auto border-b-2 bg-surface px-3 py-2 lg:hidden">
+    <nav ref={ref} aria-label={t('common.nav.label')} className="flex gap-1 overflow-x-auto border-b-2 bg-surface px-3 py-2 lg:hidden">
       {NAV.map(({ to, key, icon: Icon, end }) => (
         <NavLink
           key={to}

@@ -3,7 +3,7 @@ export default function PageHeader({ title, marker, subtitle, actions }) {
   const i = marker ? title.indexOf(marker) : -1
   return (
     <header className="mb-5 flex flex-wrap items-end gap-3">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-full sm:basis-0">
         <h1 className="text-3xl font-extrabold leading-tight sm:text-4xl">
           {i < 0 ? (
             title

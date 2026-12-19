@@ -1,5 +1,5 @@
 import { CalendarClock, History, LineChart, Target } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import AccuracyBadge from '../components/forecasts/AccuracyBadge'
 import DemandDrivers from '../components/forecasts/DemandDrivers'
 import ModelChip from '../components/forecasts/ModelChip'
@@ -17,13 +17,12 @@ import { formatQty } from '../lib/format'
 // recharts is heavy: keep it out of the main bundle.
 const ForecastChart = lazy(() => import('../components/forecasts/ForecastChart'))
 const REFRESH_ON = ['forecast.updated', 'stock.changed']
+const HORIZON = 42 // days the forecast covers
 const volume = (r) => r.next7?.likely || 0
-// Open on the busiest product a signal is moving, else the busiest product.
-const defaultPick = (rows) => {
-  const moved = rows.filter((r) => r.reasons.length)
-  const pool = moved.length ? moved : rows
-  return pool.reduce((best, r) => (volume(r) > volume(best) ? r : best), pool[0])?.product_id
-}
+const runsOut = (r) => r.days_to_stockout != null && r.days_to_stockout <= HORIZON
+// Most urgent first: what runs out within the forecast soonest, then the busiest sellers.
+const byUrgency = (a, b) =>
+  runsOut(b) - runsOut(a) || (runsOut(a) ? a.days_to_stockout - b.days_to_stockout : volume(b) - volume(a)) || a.name.localeCompare(b.name)
 
 function Detail({ productId, summary }) {
   const { t, lang } = useT()
@@ -67,7 +66,7 @@ function Detail({ productId, summary }) {
         actions={
           d && (
             <>
-              <AccuracyBadge pct={d.accuracy_pct} />
+              <AccuracyBadge pct={d.accuracy_pct} volume={summary?.backtest_volume} />
               <ModelChip model={d.model} />
             </>
           )
@@ -96,9 +95,15 @@ function Detail({ productId, summary }) {
 export default function Forecasts() {
   const { t } = useT()
   const summary = useLiveQuery('/forecasts/summary', { refreshOn: REFRESH_ON })
-  const rows = Array.isArray(summary.data) ? summary.data : []
+  const rows = Array.isArray(summary.data) ? [...summary.data].sort(byUrgency) : []
   const [picked, setPicked] = useState(null)
-  const selected = rows.some((r) => r.product_id === picked) ? picked : defaultPick(rows)
+  const detailRef = useRef(null)
+  // On a phone the chart sits under the list: follow the tap down to it.
+  const pick = (id) => {
+    setPicked(id)
+    if (!window.matchMedia('(min-width: 1024px)').matches) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const selected = rows.some((r) => r.product_id === picked) ? picked : rows[0]?.product_id
 
   return (
     <>
@@ -114,8 +119,10 @@ export default function Forecasts() {
         </div>
       ) : (
         <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <ProductList rows={rows} selected={selected} onSelect={setPicked} className="h-[420px] lg:sticky lg:top-[4.75rem] lg:h-[calc(100vh-10.5rem)]" />
-          {selected != null && <Detail key={selected} productId={selected} summary={rows.find((r) => r.product_id === selected)} />}
+          <ProductList rows={rows} selected={selected} onSelect={pick} className="h-[360px] lg:sticky lg:top-[4.75rem] lg:h-[calc(100vh-10.5rem)]" />
+          <div ref={detailRef} className="min-w-0 scroll-mt-20">
+            {selected != null && <Detail key={selected} productId={selected} summary={rows.find((r) => r.product_id === selected)} />}
+          </div>
         </div>
       )}
     </>

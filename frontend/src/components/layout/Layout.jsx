@@ -9,8 +9,9 @@ import Topbar from './Topbar'
 export default function Layout() {
   const { shopId, refresh, online, shop } = useShop()
   const { connected } = useEventStream()
-  const { t } = useT()
+  const { t, followShop } = useT()
   useEvents(['shop.updated'], refresh)
+  useEffect(() => followShop(shop?.language), [shop?.language, followShop])
   // Backend came up after the page loaded: load the shop list now.
   useEffect(() => {
     if (connected && (!online || !shop)) refresh()

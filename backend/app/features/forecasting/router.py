@@ -61,6 +61,7 @@ class SummaryOut(BaseModel):
     model: str | None
     wape: float | None
     accuracy_pct: float | None
+    backtest_volume: float | None
     history_days: int | None
     days_to_stockout: float | None
     next7: Range | None
@@ -177,6 +178,7 @@ def forecast_summary(shop: Shop = Depends(current_shop), db: Session = Depends(g
                 "model": fc.get("model"),
                 "wape": fc.get("wape"),
                 "accuracy_pct": service.pct(fc.get("wape")),
+                "backtest_volume": fc.get("actual_sum"),
                 "history_days": fc.get("history_days"),
                 "days_to_stockout": p.days_to_stockout,
                 "next7": fc.get("next7"),

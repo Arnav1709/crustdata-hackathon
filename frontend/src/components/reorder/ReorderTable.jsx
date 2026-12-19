@@ -14,7 +14,7 @@ export default function ReorderTable({ rows, empty }) {
       key: 'name',
       header: t('reorder.col.product'),
       render: (r) => (
-        <div className="flex max-w-[15rem] flex-col gap-0.5">
+        <div className="flex max-w-[10rem] flex-col gap-0.5 sm:max-w-[15rem]">
           <span className="truncate font-semibold">{r.name}</span>
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted">
             <Truck aria-hidden className="h-3 w-3 shrink-0" />

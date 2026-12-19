@@ -1,6 +1,7 @@
 import { CloudSun, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useT } from '../../i18n'
+import DaysLeft from '../reorder/DaysLeft'
 import Card from '../ui/Card'
 import { cx } from '../ui/cx'
 import AccuracyBadge from './AccuracyBadge'
@@ -46,10 +47,11 @@ export default function ProductList({ rows, selected, onSelect, className }) {
                 <span className="flex items-center gap-2">
                   <span className={cx('min-w-0 flex-1 truncate text-sm', active ? 'font-bold' : 'font-semibold')}>{r.name}</span>
                   {r.reasons.length > 0 && <CloudSun aria-label={t('forecasts.drivers.title')} className="h-4 w-4 shrink-0 text-violet-strong" strokeWidth={2.4} />}
+                  <DaysLeft days={r.days_to_stockout} />
                 </span>
                 <span className="flex items-center justify-between gap-2">
                   <ModelChip model={r.model} />
-                  <AccuracyBadge pct={r.accuracy_pct} compact />
+                  <AccuracyBadge pct={r.accuracy_pct} volume={r.backtest_volume} compact />
                 </span>
               </button>
             </li>

@@ -5,7 +5,7 @@ const ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' }
 // columns: [{ key, header, render?(row), align?: 'left'|'right'|'center', className? }]
 export default function Table({ columns, rows, rowKey = 'id', empty, caption, className, onRowClick }) {
   return (
-    <div className={cx('overflow-x-auto rounded-card border-2 bg-surface shadow-hard', className)}>
+    <div className={cx('relative overflow-x-auto rounded-card border-2 bg-surface shadow-hard', className)}>
       <table className="w-full border-collapse text-sm">
         {caption && <caption className="sr-only">{caption}</caption>}
         <thead className="bg-surface-2">

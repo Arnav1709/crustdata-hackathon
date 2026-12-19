@@ -35,7 +35,7 @@ function Status({ icon: Icon, tone, title, body }) {
 
 export default function Pay() {
   const { token } = useParams()
-  const { t, lang, setLang } = useT()
+  const { t, lang, followShop } = useT()
   const [order, setOrder] = useState(null)
   const [error, setError] = useState(null)
   const [confirming, setConfirming] = useState(false)
@@ -46,11 +46,10 @@ export default function Pay() {
       .get(`/pay/${token}`)
       .then((data) => {
         setOrder(data)
-        // A shopkeeper's phone has no saved choice: show the page in the shop's language.
-        if (!localStorage.getItem('ss.lang') && data.language) setLang(data.language)
+        followShop(data.language)
       })
       .catch(setError)
-  }, [token, setLang])
+  }, [token, followShop])
 
   const confirm = useCallback(async () => {
     setConfirming(true)

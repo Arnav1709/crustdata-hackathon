@@ -8,6 +8,7 @@ export default {
     accuracy: 'Accuracy',
     accuracyValue: '{n}% accurate',
     noAccuracy: 'Too little history',
+    fewSales: 'Too few sales to score',
     baseline: '28-day average would be {n}%',
     model: {
       label: 'Model',
@@ -56,6 +57,7 @@ export default {
     accuracy: 'सटीकता',
     accuracyValue: '{n}% सटीक',
     noAccuracy: 'इतिहास कम है',
+    fewSales: 'बहुत कम बिक्री',
     baseline: '28 दिन का औसत {n}% देता',
     model: {
       label: 'मॉडल',
