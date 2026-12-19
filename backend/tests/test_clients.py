@@ -90,6 +90,9 @@ def test_transcribe_groq_hindi(keys, respx_mock):
     assert llm.transcribe(b"ogg", "a.ogg") == "पीसीएम बारह"
     sent = route.calls[0].request.content
     assert b'name="language"\r\n\r\nhi' in sent and b'name="prompt"' not in sent
+    assert b'name="model"\r\n\r\nwhisper-large-v3-turbo' in sent
+    llm.transcribe(b"ogg", "a.ogg", model="whisper-large-v3")
+    assert b'name="model"\r\n\r\nwhisper-large-v3\r\n' in route.calls.last.request.content
 
 
 def test_transcribe_recorded_fallback_in_demo_mode(monkeypatch, respx_mock):

@@ -5,8 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 
-import httpx
-
 from app import db as database
 from app import llm
 from app.agent.registry import action, expect, handler
@@ -54,35 +52,15 @@ def _stt_name(filename: str | None) -> str:
     return path.name if path.suffix.lower() in STT_SUFFIXES else f"{path.stem or 'voice'}.ogg"
 
 
-def _groq_retry(audio: bytes, filename: str, timeout: float) -> str | None:
-    # shortcut: llm.transcribe has no model argument; move this there if it gains one.
-    if not settings.GROQ_API_KEY:
-        return None
-    try:
-        resp = llm.client().post(
-            f"{llm.GROQ_URL}/audio/transcriptions",
-            data={"model": STT_RETRY_MODEL, "language": "hi", "temperature": "0"},
-            files={"file": (filename, audio)},
-            headers={"authorization": f"Bearer {settings.GROQ_API_KEY}"},
-            timeout=timeout,
-        )
-        text = resp.json().get("text") if resp.status_code < 400 else None
-    except (httpx.HTTPError, ValueError, AttributeError) as exc:
-        log.warning("groq stt retry failed: %s", type(exc).__name__)
-        return None
-    if text is None:
-        log.warning("groq stt retry failed: HTTP %s", resp.status_code)
-    return text.strip() if isinstance(text, str) and text.strip() else None
-
-
 def _transcribe(ctx: Ctx, audio: bytes, filename: str) -> str | None:
     timeout = max(0.5, min(3.0, _left(ctx) - LLM_RESERVE_S))
     text = _within(
         ctx, LLM_RESERVE_S, llm.transcribe, audio, filename, language="hi", timeout=timeout
     )
-    if not text:
+    if not text and settings.GROQ_API_KEY:
         timeout = max(0.5, _left(ctx) - LLM_RESERVE_S)
-        text = _within(ctx, LLM_RESERVE_S, _groq_retry, audio, filename, timeout)
+        kw = {"language": "hi", "timeout": timeout, "model": STT_RETRY_MODEL}
+        text = _within(ctx, LLM_RESERVE_S, llm.transcribe, audio, filename, **kw)
     return text
 
 

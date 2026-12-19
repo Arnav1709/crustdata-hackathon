@@ -26,7 +26,9 @@ def client() -> httpx.Client:
     """Shared client: keep-alive saves a TLS handshake per call on the voice fast path."""
     global _client
     if _client is None:
-        _client = httpx.Client(limits=httpx.Limits(max_keepalive_connections=10))
+        _client = httpx.Client(
+            limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=120)
+        )
     return _client
 
 
@@ -132,11 +134,12 @@ def transcribe(
     language: str = "hi",
     prompt: str | None = None,
     timeout: float = 4.0,
+    model: str | None = None,
 ) -> str | None:
     """Groq Whisper, then Sarvam if keyed, then (DEMO_MODE) the recorded transcript."""
     text = None
     if settings.GROQ_API_KEY:
-        form = {"model": settings.GROQ_STT_MODEL, "language": language, "temperature": "0"}
+        form = {"model": model or settings.GROQ_STT_MODEL, "language": language, "temperature": "0"}
         if prompt:
             form["prompt"] = prompt
         data = _post(

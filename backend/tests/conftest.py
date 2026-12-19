@@ -105,6 +105,7 @@ class FakeLLM:
         self.chat_results: list = []
         self.vision_results: list = []
         self.transcribe_results: list = []
+        self.stt_models: list = []
 
     def _next(self, results: list, *args, **kwargs):
         if not results:
@@ -120,8 +121,9 @@ class FakeLLM:
         self.calls.append(("vision_json", prompt, mime))
         return self._next(self.vision_results, prompt, image, mime)
 
-    def transcribe(self, audio, filename, *, language="hi", prompt=None, timeout=4.0):
+    def transcribe(self, audio, filename, *, language="hi", prompt=None, timeout=4.0, model=None):
         self.calls.append(("transcribe", filename, language, prompt))
+        self.stt_models.append(model)
         return self._next(self.transcribe_results, audio, filename)
 
 

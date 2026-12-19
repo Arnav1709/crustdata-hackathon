@@ -324,11 +324,9 @@ def test_voice_reply_keeps_the_deadline(chat, inbound, db, pharmacy, fake_llm, m
     assert "लिखकर" in reply
 
 
-def test_stt_retries_on_large_v3(chat, inbound, db, pharmacy, fake_llm, respx_mock, monkeypatch):
+def test_stt_retries_on_large_v3(chat, inbound, db, pharmacy, fake_llm, monkeypatch):
     monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
-    route = respx_mock.post("https://api.groq.com/openai/v1/audio/transcriptions").respond(
-        json={"text": "PCM 12 bika"}
-    )
-    chat(voice_note(inbound))  # fake turbo transcribe returns None, as on a 429
-    assert b'name="model"\r\n\r\nwhisper-large-v3\r\n' in route.calls.last.request.content
+    fake_llm.transcribe_results += [None, "PCM 12 bika"]  # turbo None, as on a 429
+    chat(voice_note(inbound))
+    assert fake_llm.stt_models == [None, "whisper-large-v3"]
     assert stock_of(db, pharmacy["pcm"]) == 33
