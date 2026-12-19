@@ -38,6 +38,7 @@ def settings_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DATABASE_URL", "")
     monkeypatch.setattr(settings, "ENABLE_BACKGROUND", False)
     monkeypatch.setattr(settings, "DEMO_MODE", False)
+    monkeypatch.setattr(settings, "DEMO_NEWS", "")
     database.dispose_engine()
     database.init_db()
     yield settings
