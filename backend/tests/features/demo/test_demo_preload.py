@@ -63,12 +63,12 @@ def test_preload_builds_onboarded_shop(db):
 
 
 def test_stock_is_tuned_for_the_alert_demo(db):
-    shop = _preload(db)
-    today = date.today()
+    today = date(2026, 12, 19)  # fixed weekday; T4's real model reads about 0.2 d higher
+    shop = _preload(db, today=today)
     pcm = matching.match_product(db, shop.id, "पीसीएम").product
     assert pcm.name == "Paracetamol 500mg"
     lead = pcm.lead_time_days + 1  # alerts fire at days_to_stockout ≤ lead time + 1
-    assert lead < _days_to_stockout(db, pcm, today) < lead + 0.6
+    assert lead < _days_to_stockout(db, pcm, today) < lead + 0.5
     stock.record_sale(db, pcm, 12, day=today, source="voice")  # the demo voice note
     assert lead - 0.6 < _days_to_stockout(db, pcm, today) <= lead
     dolo = matching.match_product(db, shop.id, "Dolo 650").product

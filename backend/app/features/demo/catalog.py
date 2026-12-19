@@ -88,9 +88,9 @@ WEEKDAY = [1.15, 1.0, 0.95, 0.95, 1.0, 1.2, 0.8]  # Mon..Sun
 # Extra demand reached on the last history day, ramped in over the last 30 days.
 TRENDING = {"Dolo 650": 0.6, "Odomos cream 50g": 0.8, "ORS sachets": 0.4}
 # Days of cover at preload: Dolo alerts at once; the demo voice note (PCM 12) tips Paracetamol.
-STOCK_DAYS = {"Paracetamol 500mg": 3.3, "Dolo 650": 2.5}
+STOCK_DAYS = {"Paracetamol 500mg": 3.1, "Dolo 650": 2.5}
 # Sold this morning, above today's forecast: the forecaster nets today's sales against day 0,
-# so stock lasts 1 + 3.3 days and the voice note's −12 takes it under lead time + 1.
+# so stock lasts about 1 + 3.1 days and the voice note's −12 takes it under lead time + 1.
 MORNING_SOLD = {"Paracetamol 500mg": 1.25}  # × today's expected demand
 # name → (qty, days to expiry) of a second, near-expiry batch.
 NEAR_EXPIRY = {
