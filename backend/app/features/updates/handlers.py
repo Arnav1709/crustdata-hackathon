@@ -1,18 +1,28 @@
+import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from pathlib import Path
 
+import httpx
+
 from app import db as database
 from app import llm
 from app.agent.registry import action, expect, handler
 from app.agent.types import Ctx, Reply
+from app.config import settings
 from app.features.updates import parse, service
 from app.matching import match_product
 from app.models import Product, Shop
 
-_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="updates-stt")
+log = logging.getLogger(__name__)
+
+DEADLINE_S = 4.5  # reply budget from message receipt
+LLM_RESERVE_S = 0.8  # kept back from STT so the parse still fits
+STT_RETRY_MODEL = "whisper-large-v3"  # its own Groq quota when turbo is rate-limited
+# Abandoned calls (e.g. chat_json's slow Gemini fallback) finish here after the deadline.
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="updates-net")
 # Groq rejects other extensions; Telegram names voice notes *.oga.
 STT_SUFFIXES = {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".opus", ".wav", ".webm"}
 SKIP_WORDS = {"skip", "chhodo", "chodo", "nahi", "no", "cancel", "छोड़ो", "छोड़ें", "नहीं"}
@@ -23,9 +33,62 @@ def _ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
 
 
+def _left(ctx: Ctx) -> float:
+    return DEADLINE_S - (time.perf_counter() - ctx.inbound.started)
+
+
+def _within(ctx: Ctx, reserve: float, fn, *args, **kwargs):
+    """fn(*args) in the pool; None when it would end past the deadline minus `reserve`."""
+    budget = _left(ctx) - reserve
+    if budget < 0.2:
+        return None
+    try:
+        return _POOL.submit(fn, *args, **kwargs).result(timeout=budget)
+    except TimeoutError:
+        log.warning("%s missed the reply deadline", getattr(fn, "__name__", "call"))
+        return None
+
+
 def _stt_name(filename: str | None) -> str:
     path = Path(filename or "voice.ogg")
     return path.name if path.suffix.lower() in STT_SUFFIXES else f"{path.stem or 'voice'}.ogg"
+
+
+def _groq_retry(audio: bytes, filename: str, timeout: float) -> str | None:
+    # shortcut: llm.transcribe has no model argument; move this there if it gains one.
+    if not settings.GROQ_API_KEY:
+        return None
+    try:
+        resp = llm.client().post(
+            f"{llm.GROQ_URL}/audio/transcriptions",
+            data={"model": STT_RETRY_MODEL, "language": "hi", "temperature": "0"},
+            files={"file": (filename, audio)},
+            headers={"authorization": f"Bearer {settings.GROQ_API_KEY}"},
+            timeout=timeout,
+        )
+        text = resp.json().get("text") if resp.status_code < 400 else None
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        log.warning("groq stt retry failed: %s", type(exc).__name__)
+        return None
+    if text is None:
+        log.warning("groq stt retry failed: HTTP %s", resp.status_code)
+    return text.strip() if isinstance(text, str) and text.strip() else None
+
+
+def _transcribe(ctx: Ctx, audio: bytes, filename: str) -> str | None:
+    timeout = max(0.5, min(3.0, _left(ctx) - LLM_RESERVE_S))
+    text = _within(
+        ctx, LLM_RESERVE_S, llm.transcribe, audio, filename, language="hi", timeout=timeout
+    )
+    if not text:
+        timeout = max(0.5, _left(ctx) - LLM_RESERVE_S)
+        text = _within(ctx, LLM_RESERVE_S, _groq_retry, audio, filename, timeout)
+    return text
+
+
+def _llm_parse(ctx: Ctx, text: str, catalog: list[str]) -> dict | None:
+    timeout = max(0.3, min(parse.LLM_TIMEOUT, _left(ctx) - 0.2))
+    return _within(ctx, 0.1, parse.llm_parse, text, catalog, ctx.shop.shop_type, timeout)
 
 
 def _catalog(shop: Shop) -> list[str]:
@@ -49,11 +112,9 @@ def voice(ctx: Ctx) -> list[Reply] | None:
     if stored is None:
         return None
     ctx.db.commit()
-    started = time.perf_counter()
-    audio = stored.path.read_bytes()
-    stt = _POOL.submit(llm.transcribe, audio, _stt_name(stored.filename), language="hi")
     catalog = _catalog(ctx.shop)
-    transcript = stt.result()
+    started = time.perf_counter()
+    transcript = _transcribe(ctx, stored.path.read_bytes(), _stt_name(stored.filename))
     ctx.timings["stt"] = _ms(started)
     if not transcript:
         return [
@@ -65,24 +126,27 @@ def voice(ctx: Ctx) -> list[Reply] | None:
             )
         ]
     ctx.inbound.text = transcript
+    if parse.is_help(transcript):
+        return None
     started = time.perf_counter()
-    parsed = parse.llm_parse(transcript, catalog, ctx.shop.shop_type)
+    parsed = _llm_parse(ctx, transcript, catalog)
     ctx.timings["llm"] = _ms(started)
     parsed = parsed or parse.rule_parse(transcript)
-    if parsed is None or parsed["intent"] == "other":
+    ctx.db.expire_all()  # rows loaded before the network calls may be stale now
+    replies = _apply(ctx, parsed, "voice") if parsed and parsed["intent"] != "other" else None
+    if replies is None:
         heard = escape(transcript)
         return [
             Reply(
                 ctx.t(
                     f"I heard “{heard}” but couldn't tell what to update. "
-                    "Try “PCM 12 bika” or “ORS ka kitna stock hai?”.",
+                    "Please type it, e.g. “PCM 12 bika” or “ORS ka kitna stock hai?”.",
                     f"मैंने सुना “{heard}”, पर समझ नहीं आया क्या बदलना है। "
-                    "ऐसे बोलें: “PCM 12 बिका” या “ORS का कितना स्टॉक है?”",
+                    "कृपया लिखकर भेजें, जैसे “PCM 12 बिका” या “ORS का कितना स्टॉक है?”",
                 )
             )
         ]
-    ctx.db.expire_all()  # rows loaded before the network calls may be stale now
-    return _apply(ctx, parsed, "voice")
+    return replies
 
 
 @handler(name="updates.text", kinds={"text"}, priority=50)
@@ -94,11 +158,11 @@ def text(ctx: Ctx) -> list[Reply] | None:
         if not catalog:
             return None
         started = time.perf_counter()
-        parsed = parse.llm_parse(ctx.inbound.text or "", catalog, ctx.shop.shop_type)
+        parsed = _llm_parse(ctx, ctx.inbound.text or "", catalog)
         ctx.timings["llm"] = _ms(started)
         ctx.db.expire_all()
     if parsed is None or parsed["intent"] == "other":
-        return None
+        return None  # help fallback answers
     return _apply(ctx, parsed, "text")
 
 
@@ -123,12 +187,13 @@ def which(ctx: Ctx, data: dict) -> list[Reply] | None:
 
 @action("updates.pick")
 def pick(ctx: Ctx, args: list[str]) -> list[Reply]:
+    """updates.pick:<question id>:<product id|skip>; a button of an older question is expired."""
     state = ctx.shop.chat_state or {}
     data = (state.get("data") or {}) if state.get("expect") == service.EXPECT else {}
     pending = data.get("pending") or []
-    choice = args[0] if args else ""
-    allowed = {str(pid) for pid, _ in pending[0]["options"]} if pending else set()
-    if not pending or (choice != "skip" and choice not in allowed):
+    qid, choice = (args + ["", ""])[:2]
+    allowed = {str(pid) for pid, _ in pending[0]["options"]} | {"skip"} if pending else set()
+    if not pending or qid != pending[0].get("id") or choice not in allowed:
         return [Reply(ctx.t("That question has expired.", "यह सवाल अब पुराना हो गया है।"))]
     product = None if choice == "skip" else ctx.owned(Product, choice)
     return service.resolve(ctx, data, product)

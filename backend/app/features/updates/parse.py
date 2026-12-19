@@ -42,9 +42,35 @@ QUESTION_WORDS = STOCK_CUES | {
     "kya", "how", "is", "are", "in", "men", "mein", "me", "there", "what", "do", "we", "i",
     "have", "abhi", "available", "hamare", "mere", "pas", "paas", "dukan",
 }  # fmt: skip
+NUMBER_WORDS = {
+    "ek": 1, "do": 2, "tin": 3, "teen": 3, "char": 4, "chaar": 4, "panch": 5, "paanch": 5,
+    "chhah": 6, "chhe": 6, "chah": 6, "che": 6, "chhai": 6, "sat": 7, "saat": 7, "ath": 8,
+    "aath": 8, "nau": 9, "das": 10, "gyarah": 11, "gyara": 11, "barah": 12, "bara": 12,
+    "bare": 12, "baarah": 12, "baara": 12, "terah": 13, "tera": 13, "chaudah": 14, "chauda": 14,
+    "pandrah": 15, "pandra": 15, "solah": 16, "sola": 16, "satrah": 17, "satra": 17,
+    "atharah": 18, "athara": 18, "unnis": 19, "unees": 19, "unnees": 19, "bis": 20, "bees": 20,
+    "pachchis": 25, "pachis": 25, "pachees": 25, "tis": 30, "tees": 30, "chalis": 40,
+    "chaalis": 40, "pachas": 50, "pachaas": 50, "sau": 100,
+}  # fmt: skip
+_HELP = re.compile(
+    r"\b(?:help|madad)\b|what can you|kya (?:kya )?kar sak|kya karte ho"
+    r"|kaise (?:use|chala)|how (?:to|do i) use"
+)
+_DECIMAL = re.compile(r"\d[.,]\d")
 _EXPIRING = re.compile(r"expir|kspay|ksapay")
 _SPLIT = re.compile(r"[,;\n।|&+]")
 _LETTERS = re.compile(r"\b(?:[a-z] )+[a-z]\b")
+
+
+def _tokens(text: str) -> list[str]:
+    """normalize() tokens with Hindi/Hinglish number words as digits ('do sau' → '200')."""
+    out: list[str] = []
+    for tok in normalize(text).split():
+        if tok == "sau" and out and out[-1].isdigit() and int(out[-1]) < 10:
+            out[-1] = str(int(out[-1]) * 100)
+        else:
+            out.append(str(NUMBER_WORDS[tok]) if tok in NUMBER_WORDS else tok)
+    return out
 
 
 def _number(token: str) -> int | None:
@@ -93,7 +119,7 @@ def _items(text: str) -> list[dict] | None:
     for chunk in _SPLIT.split(text):
         current: list[str] = []
         parts = [current]
-        for tok in normalize(chunk).split():
+        for tok in _tokens(chunk):
             if tok in SEPARATORS:
                 current = []
                 parts.append(current)
@@ -130,7 +156,7 @@ def _items(text: str) -> list[dict] | None:
     return items or None
 
 
-def _question(text: str, tokens: list[str]) -> dict | None:
+def _question(tokens: list[str]) -> dict | None:
     words = set(tokens)
     rest = [t for t in tokens if t not in QUESTION_WORDS and t not in FILLER]
     if _EXPIRING.search(" ".join(tokens)):
@@ -139,7 +165,7 @@ def _question(text: str, tokens: list[str]) -> dict | None:
         return {"type": "runs_out", "product_text": None}
     if words & TODAY and words & SALES_WORDS and not set(rest) - SALES_WORDS:
         return {"type": "today_sales", "product_text": None}
-    if words & STOCK_CUES or "?" in text:
+    if words & STOCK_CUES:
         name = " ".join(_collapse_letters(rest))
         return {"type": "stock_of", "product_text": name} if name else None
     return None
@@ -150,13 +176,21 @@ def rule_parse(text: str | None) -> dict | None:
     tokens = normalize(text).split()
     if not tokens:
         return None
-    has_number = any(t.isdigit() for t in tokens)
+    if is_help(text):
+        return {"intent": "other", "items": [], "question": None}
+    if _DECIMAL.search(text or ""):
+        return None  # normalize() would split "2.5" into "2 5"
+    has_number = any(t.isdigit() for t in _tokens(text or ""))
     has_verb = any(t in SOLD or t in RECEIVED for t in tokens)
     if not (has_number and has_verb):
-        question = _question(text or "", tokens)
+        question = _question(tokens)
         return {"intent": "question", "items": [], "question": question} if question else None
     items = _items(text or "")
     return {"intent": "update", "items": items, "question": None} if items else None
+
+
+def is_help(text: str | None) -> bool:
+    return bool(_HELP.search(" ".join(normalize(text).split())))
 
 
 SYSTEM_PROMPT = """You read one message from the owner of an Indian {shop_type} shop and turn it \
@@ -212,8 +246,10 @@ def system_prompt(catalog: list[str], shop_type: str | None) -> str:
     )
 
 
-def llm_parse(text: str, catalog: list[str], shop_type: str | None = None) -> dict | None:
-    return clean(llm.chat_json(system_prompt(catalog, shop_type), text, timeout=LLM_TIMEOUT))
+def llm_parse(
+    text: str, catalog: list[str], shop_type: str | None = None, timeout: float = LLM_TIMEOUT
+) -> dict | None:
+    return clean(llm.chat_json(system_prompt(catalog, shop_type), text, timeout=timeout))
 
 
 def quantity(value: Any) -> float | None:

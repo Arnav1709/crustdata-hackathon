@@ -29,6 +29,13 @@ def question(text):
         ("Dolo 650 ke 10 patte bike", [("dolo 650", 10, "sold")]),
         ("PCM 12 bika, ORS 20 aaya", [("pcm", 12, "sold"), ("ors", 20, "received")]),
         ("O.R.S. 8 sold", [("ors", 8, "sold")]),
+        ("aaj do vicks aur teen digene bike", [("vicks", 2, "sold"), ("digene", 3, "sold")]),
+        ("पीसीएम बारह, ओआरएस आठ बिका", [("pisiem", 12, "sold"), ("oares", 8, "sold")]),
+        ("do sau ORS aaye", [("ors", 200, "received")]),
+        (
+            "bees strip ORS aur pachas Dolo aaye",
+            [("ors", 20, "received"), ("dolo", 50, "received")],
+        ),
     ],
 )
 def test_rule_updates(text, expected):
@@ -52,10 +59,17 @@ def test_rule_questions(text, expected):
 
 
 @pytest.mark.parametrize(
-    "text", ["namaste", "?", "PCM 12", "aaj do vicks bike", "ORS 0 bika", "ORS 20000 aaye", ""]
+    "text",
+    ["namaste", "?", "ORS?", "PCM 12", "ORS 0 bika", "ORS 20000 aaye", "", "PCM 2.5 bika"]
+    + ["ORS 1,5 aaye", "Dolo 0.5 patta bika"],
 )
 def test_rules_defer_to_llm(text):
     assert rule_parse(text) is None
+
+
+@pytest.mark.parametrize("text", ["what can you do?", "kya kar sakte ho", "क्या कर सकते हो", "help"])
+def test_help_requests_are_other(text):
+    assert rule_parse(text)["intent"] == "other"
 
 
 def test_clean_validates_llm_output():

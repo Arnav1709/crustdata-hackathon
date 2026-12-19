@@ -1,5 +1,6 @@
 """Apply parsed stock updates and answer stock questions from the database."""
 
+import secrets
 from datetime import date, datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
@@ -16,6 +17,8 @@ from app.models import Product, ProductAlias, ProductBatch, Sale, Shop
 AVG_DAYS = 14
 EXPIRY_DAYS = 30
 EXPECT = "updates.which"
+QUESTION_MIN_SCORE = 60  # below this a "stock of X?" has no plausible product to offer
+HI_MONTHS = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
 
 
 def local_today(shop: Shop) -> date:
@@ -80,11 +83,11 @@ def apply_item(ctx: Ctx, product: Product, item: dict, source: str) -> str:
     )
 
 
-def _which_entry(item: dict, match) -> dict:
+def _which_entry(item: dict, match, min_score: float = 0) -> dict:
     return {
         **item,
         "check": "which",
-        "options": [[p.id, p.name] for p, _ in match.candidates[:3]],
+        "options": [[p.id, p.name] for p, score in match.candidates[:3] if score >= min_score],
     }
 
 
@@ -131,6 +134,8 @@ def finish(
     if applied:
         ctx.enqueue("forecast.refresh", payload={"product_ids": sorted(set(applied))})
     if pending:
+        for entry in pending:
+            entry.setdefault("id", secrets.token_hex(3))  # ties buttons to this one question
         ctx.expect(EXPECT, {"pending": pending, "source": source})
         replies.append(ask(ctx, pending[0]))
     else:
@@ -140,7 +145,8 @@ def finish(
 
 def ask(ctx: Ctx, entry: dict) -> Reply:
     text = escape(entry["product_text"])
-    skip = [Button(ctx.t("Skip", "छोड़ें"), action="updates.pick:skip")]
+    pick = f"updates.pick:{entry['id']}"
+    skip = [Button(ctx.t("Skip", "छोड़ें"), action=f"{pick}:skip")]
     if entry["check"] == "again":
         pid, name = entry["options"][0]
         change = f"{_sign(entry['kind'])}{fmt(entry['quantity'])}"
@@ -148,7 +154,7 @@ def ask(ctx: Ctx, entry: dict) -> Reply:
             f"<b>{escape(name)}</b> came up twice. Add {change} more?",
             f"<b>{escape(name)}</b> दो बार आया। {change} और जोड़ें?",
         )
-        return Reply(body, [[Button(f"✓ {change}", action=f"updates.pick:{pid}")], skip])
+        return Reply(body, [[Button(f"✓ {change}", action=f"{pick}:{pid}")], skip])
     if entry["check"] == "qty":
         pid, name = entry["options"][0]
         change = f"{_sign(entry['kind'])}{fmt(entry['quantity'])}"
@@ -158,7 +164,7 @@ def ask(ctx: Ctx, entry: dict) -> Reply:
             f"<b>{escape(name)} {change}</b>? यह रोज़ की ~{fmt(entry['avg'])} से बहुत ज़्यादा है। "
             "सही है तो ✓ दबाएं, नहीं तो सही संख्या लिखें।",
         )
-        return Reply(body, [[Button(f"✓ {change}", action=f"updates.pick:{pid}")], skip])
+        return Reply(body, [[Button(f"✓ {change}", action=f"{pick}:{pid}")], skip])
     if not entry["options"]:
         return Reply(ctx.t(f"I couldn't find “{text}”.", f"“{text}” नहीं मिला।"), [skip])
     if entry.get("kind") == "question":
@@ -169,7 +175,7 @@ def ask(ctx: Ctx, entry: dict) -> Reply:
             f"Which product is “{text}” ({change})? Tap one or type its name.",
             f"“{text}” ({change}) कौन सा प्रोडक्ट है? चुनें या नाम लिखें।",
         )
-    rows = [[Button(name, action=f"updates.pick:{pid}")] for pid, name in entry["options"]]
+    rows = [[Button(name, action=f"{pick}:{pid}")] for pid, name in entry["options"]]
     return Reply(body, [*rows, skip])
 
 
@@ -207,7 +213,10 @@ def answer(ctx: Ctx, question: dict, source: str) -> list[Reply]:
     match = match_product(ctx.db, ctx.shop.id, text)
     if match.product is not None:
         return [stock_of(ctx, match.product)]
-    entry = _which_entry({"product_text": text, "quantity": 0, "kind": "question"}, match)
+    question = {"product_text": text, "quantity": 0, "kind": "question"}
+    entry = _which_entry(question, match, QUESTION_MIN_SCORE)
+    if not entry["options"]:
+        return [Reply(ctx.t(f"I couldn't find “{escape(text)}”.", f"“{escape(text)}” नहीं मिला।"))]
     return finish(ctx, [], [], [entry], source)
 
 
@@ -262,10 +271,14 @@ def expiring(ctx: Ctx) -> Reply:
         return Reply(
             ctx.t("Nothing expires in the next 30 days.", "अगले 30 दिन में कुछ एक्सपायर नहीं हो रहा।")
         )
-    lines = [f"• {escape(name)} · {fmt(qty)} · {day.strftime('%d %b')}" for name, qty, day in rows]
+    lines = [f"• {escape(name)} · {fmt(qty)} · {_day(ctx, day)}" for name, qty, day in rows]
     return Reply(
         "\n".join([ctx.t("<b>Expiring in 30 days</b>", "<b>30 दिन में एक्सपायर</b>"), *lines])
     )
+
+
+def _day(ctx: Ctx, day: date) -> str:
+    return ctx.t(day.strftime("%d %b"), f"{day.day} {HI_MONTHS[day.month - 1]}")
 
 
 def today_sales(ctx: Ctx) -> Reply:

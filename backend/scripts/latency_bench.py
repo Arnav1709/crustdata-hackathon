@@ -1,9 +1,5 @@
-"""Live latency + accuracy bench for voice notes and text updates (real Groq, temp database).
-
-    cd backend && uv run python -m app.features.updates.bench [--runs 3]
-
-Voice notes are generated with macOS `say -v Lekha` + ffmpeg (libopus 24k), like Telegram's.
-"""
+"""Live voice/text latency + accuracy bench: real Groq, temp DB, macOS `say -v Lekha` notes.
+Run: cd backend && uv run python -m scripts.latency_bench [--runs 2 --pause 6]"""
 
 import argparse
 import math

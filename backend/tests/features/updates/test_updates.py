@@ -5,6 +5,8 @@ import pytest
 from sqlalchemy import select
 
 from app import storage
+from app.config import settings
+from app.features.updates import handlers
 from app.matching import save_alias
 from app.models import Forecast, Job, Product, ProductAlias, ProductBatch, Sale, Shop
 
@@ -31,6 +33,14 @@ def pharmacy(db, shop, make_product, make_sales):
         save_alias(db, shop.id, alias, product.id)
     db.commit()
     return {"pcm": pcm, "ors": ors, "cet": cet}
+
+
+def action_of(message: dict, label: str) -> str:
+    return next(a for text, a in buttons(message) if text == label)
+
+
+def tap(chat, inbound, message: dict, label: str) -> list[dict]:
+    return chat(inbound("callback", action=action_of(message, label)))
 
 
 def stock_of(db, product) -> float:
@@ -98,7 +108,11 @@ def test_implausible_quantity_asks_before_writing(chat, inbound, db, pharmacy, f
     assert done["payload"]["text"] == "सुन लिया ✓\nParacetamol 500mg −12 (बचे 33)"
     assert "Cetirizine 10mg −35" in ask["payload"]["text"]
     cet = pharmacy["cet"]
-    assert buttons(ask) == [("✓ −35", f"updates.pick:{cet.id}"), ("छोड़ें", "updates.pick:skip")]
+    qid = ask["payload"]["buttons"][0][0]["action"].split(":")[1]
+    assert buttons(ask) == [
+        ("✓ −35", f"updates.pick:{qid}:{cet.id}"),
+        ("छोड़ें", f"updates.pick:{qid}:skip"),
+    ]
     assert stock_of(db, cet) == 45
 
     reply = texts(chat(inbound("text", text="5")))
@@ -107,10 +121,10 @@ def test_implausible_quantity_asks_before_writing(chat, inbound, db, pharmacy, f
 
 
 def test_implausible_confirmed_with_button(chat, inbound, db, pharmacy, fake_llm):
-    chat(inbound("text", text="Cetirizine 35 bika"))
+    ask = chat(inbound("text", text="Cetirizine 35 bika"))[1]
     cet = pharmacy["cet"]
     assert stock_of(db, cet) == 45
-    chat(inbound("callback", action=f"updates.pick:{cet.id}"))
+    tap(chat, inbound, ask, "✓ −35")
     assert stock_of(db, cet) == 10
     assert not db.scalars(select(ProductAlias).where(ProductAlias.alias == "cetirizine")).all()
 
@@ -130,9 +144,9 @@ def test_hinglish_and_devanagari_text(chat, inbound, db, pharmacy, fake_llm, tex
 
 
 def test_text_rules_fail_then_llm(chat, inbound, db, pharmacy, fake_llm):
-    fake_llm.chat_results.append({"intent": "update", "items": [item("ORS sachets", 2)]})
-    chat(inbound("text", text="aaj do ORS bike"))
-    assert stock_of(db, pharmacy["ors"]) == 58
+    fake_llm.chat_results.append({"intent": "update", "items": [item("ORS sachets", 2.5)]})
+    chat(inbound("text", text="ORS 2.5 bika"))
+    assert stock_of(db, pharmacy["ors"]) == 57.5
     assert [c[0] for c in fake_llm.calls] == ["chat_json"]
 
 
@@ -147,10 +161,11 @@ def test_unmatched_pick_saves_alias(chat, inbound, db, pharmacy, fake_llm):
     assert "“crocin” (−3)" in ask["payload"]["text"]
     pcm = pharmacy["pcm"]
     options = buttons(ask)
-    assert len(options) == 4 and options[-1] == ("छोड़ें", "updates.pick:skip")
-    assert ("Paracetamol 500mg", f"updates.pick:{pcm.id}") in options
+    qid = options[0][1].split(":")[1]
+    assert len(options) == 4 and options[-1] == ("छोड़ें", f"updates.pick:{qid}:skip")
+    assert ("Paracetamol 500mg", f"updates.pick:{qid}:{pcm.id}") in options
 
-    reply = texts(chat(inbound("callback", action=f"updates.pick:{pcm.id}")))
+    reply = texts(tap(chat, inbound, ask, "Paracetamol 500mg"))
     assert reply == ["नोट कर लिया ✓\nParacetamol 500mg −3 (बचे 42)"]
     assert (
         db.scalar(select(ProductAlias.product_id).where(ProductAlias.alias == "crocin")) == pcm.id
@@ -158,9 +173,19 @@ def test_unmatched_pick_saves_alias(chat, inbound, db, pharmacy, fake_llm):
 
     chat(inbound("text", text="Crocin 2 bika"))
     assert stock_of(db, pcm) == 40
-    assert texts(chat(inbound("callback", action=f"updates.pick:{pcm.id}"))) == [
-        "यह सवाल अब पुराना हो गया है।"
-    ]
+    assert texts(tap(chat, inbound, ask, "Paracetamol 500mg")) == ["यह सवाल अब पुराना हो गया है।"]
+
+
+def test_stale_button_does_not_answer_the_next_question(chat, inbound, db, pharmacy, fake_llm):
+    first = chat(inbound("text", text="parax 3, paraz 4 bika"))[1]
+    second = tap(chat, inbound, first, "Paracetamol 500mg")[2]
+    assert "“paraz” (−4)" in second["payload"]["text"]
+    assert stock_of(db, pharmacy["pcm"]) == 42
+    for label in ("Paracetamol 500mg", "छोड़ें"):
+        assert texts(tap(chat, inbound, first, label)) == ["यह सवाल अब पुराना हो गया है।"]
+    assert stock_of(db, pharmacy["pcm"]) == 42
+    tap(chat, inbound, second, "Paracetamol 500mg")
+    assert stock_of(db, pharmacy["pcm"]) == 38
 
 
 def test_unmatched_typed_name_and_skip(chat, inbound, db, pharmacy, fake_llm):
@@ -189,11 +214,18 @@ def test_stock_question_from_db(chat, inbound, db, pharmacy, fake_llm):
 
 
 def test_unknown_product_question_asks_which(chat, inbound, db, pharmacy, fake_llm):
-    messages = chat(inbound("text", text="Crocin ka stock kitna hai"))
-    assert "“crocin”" in messages[1]["payload"]["text"]
-    reply = texts(chat(inbound("callback", action=f"updates.pick:{pharmacy['ors'].id}")))
-    assert reply == ["ORS sachets: <b>60</b> sachet बचे हैं · लगभग 10 दिन"]
-    assert db.scalar(select(ProductAlias.alias).where(ProductAlias.alias == "crocin"))
+    assert texts(chat(inbound("text", text="Crocin ka stock kitna hai"))) == ["“crocin” नहीं मिला।"]
+    ask = chat(inbound("text", text="Zinc ka stock kitna hai"))[1]
+    assert "“zinc”" in ask["payload"]["text"]
+    reply = texts(tap(chat, inbound, ask, "Cetirizine 10mg"))
+    assert reply == ["Cetirizine 10mg: <b>45</b> strip बचे हैं · लगभग 9 दिन"]
+    assert db.scalar(select(ProductAlias.alias).where(ProductAlias.alias == "zinc"))
+
+
+@pytest.mark.parametrize("text", ["what can you do?", "kya kar sakte ho", "मदद"])
+def test_help_requests_get_help(chat, inbound, pharmacy, fake_llm, text):
+    assert "StockSense" in texts(chat(inbound("text", text=text)))[0]
+    assert fake_llm.calls == []
 
 
 def test_runs_out_ranks_by_days(chat, inbound, db, shop, pharmacy, fake_llm):
@@ -225,7 +257,11 @@ def test_expiring_batches(chat, inbound, db, shop, pharmacy, fake_llm):
     )
     db.commit()
     reply = texts(chat(inbound("text", text="kya expire hone wala hai")))[0]
-    assert reply == f"<b>30 दिन में एक्सपायर</b>\n• Cetirizine 10mg · 20 · {soon.strftime('%d %b')}"
+    month = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
+    assert (
+        reply
+        == f"<b>30 दिन में एक्सपायर</b>\n• Cetirizine 10mg · 20 · {soon.day} {month[soon.month - 1]}"
+    )
 
 
 def test_today_sales(chat, inbound, pharmacy, fake_llm):
@@ -271,8 +307,28 @@ def test_product_named_twice_is_asked(chat, inbound, db, pharmacy, fake_llm):
     messages = chat(voice_note(inbound))
     assert stock_of(db, pharmacy["pcm"]) == 40
     assert "−6" in messages[2]["payload"]["text"]
-    chat(inbound("callback", action=f"updates.pick:{pharmacy['pcm'].id}"))
+    tap(chat, inbound, messages[2], "✓ −6")
     assert stock_of(db, pharmacy["pcm"]) == 34
     assert (
         db.scalars(select(ProductAlias).where(ProductAlias.alias == "paracetamol 500")).all() == []
     )
+
+
+def test_voice_reply_keeps_the_deadline(chat, inbound, db, pharmacy, fake_llm, monkeypatch):
+    monkeypatch.setattr(handlers, "DEADLINE_S", 0.6)
+    fake_llm.transcribe_results.append("नमस्ते जी")
+    fake_llm.chat_results.append(lambda *_: time.sleep(1.0))  # e.g. Groq 429 → slow Gemini
+    started = time.perf_counter()
+    reply = texts(chat(voice_note(inbound)))[0]
+    assert time.perf_counter() - started < 0.9
+    assert "लिखकर" in reply
+
+
+def test_stt_retries_on_large_v3(chat, inbound, db, pharmacy, fake_llm, respx_mock, monkeypatch):
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
+    route = respx_mock.post("https://api.groq.com/openai/v1/audio/transcriptions").respond(
+        json={"text": "PCM 12 bika"}
+    )
+    chat(voice_note(inbound))  # fake turbo transcribe returns None, as on a 429
+    assert b'name="model"\r\n\r\nwhisper-large-v3\r\n' in route.calls.last.request.content
+    assert stock_of(db, pharmacy["pcm"]) == 33
