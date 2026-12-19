@@ -1,0 +1,26 @@
+{
+ "metadata": {
+  "empty_pages": [],
+  "failed_pages": [],
+  "total_results": 2
+ },
+ "query": "Nagpur dengue OR flu OR outbreak",
+ "results": [
+  {
+   "position": 1,
+   "snippet": "मनपा और राज्य सरकार के संयुक्त अभियान का दिखने लगा असरडेंगू नियंत्रण के लिए 1150 आशा...",
+   "source": "news",
+   "title": "विधानसभा: डेंगू के मरीजों में दिसंबर में बड़ी कमी - अभियान का दिखने लगा असर, इसी सप्ताह होगी 50 डॉक्टरों की भर्ती | Significant decline in dengue patients in December â€“ impact of the campaign becomes visible; 50",
+   "url": "https://www.bhaskarhindi.com/city/nagpur/significant-decline-in-dengue-patients-in-december-impact-of-the-campaign-becomes-visible-50-doctors-to-be-recruited-this-week-1406511"
+  },
+  {
+   "position": 2,
+   "snippet": "Bird Flu: आंध्र प्रदेश में बर्ड फ्लू (Bird Flu) का मामले सामने आने के बाद मुर्गी पालकों के बीच...",
+   "source": "news",
+   "title": "Bird flu को लेकर सरकार ने जारी की एडवाइजरी, रखें इन बातों का खास ख्याल",
+   "url": "https://hindi.business-standard.com/india-news/government-has-issued-advisory-regarding-bird-flu-take-special-care-of-these-things-id-344812/"
+  }
+ ],
+ "success": true,
+ "timestamp": 1797667211752
+}
