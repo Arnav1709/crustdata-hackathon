@@ -11,6 +11,7 @@ import { cx } from '../ui/cx'
 import { isLow } from './stockLevel'
 
 const FLASH_MS = 2600
+const BURST_MS = 1500 // one voice note or bill moves several products within this window
 const byUrgency = (a, b) => isLow(b) - isLow(a) || (a.days_to_stockout ?? 999) - (b.days_to_stockout ?? 999) || a.name.localeCompare(b.name)
 const scaleOf = (p) => Math.max(p.stock_qty, (p.reorder_point || 0) * 2.5, (p.reorder_point || 0) + (p.order_qty || 0), 1)
 
@@ -27,8 +28,9 @@ export default function StockBoard({ query, className }) {
   const [flash, setFlash] = useState({})
   const [scale, setScale] = useState({})
   const [filter, setFilter] = useState('')
-  // product_id → when stock.changed last moved it; just-changed rows sit at the top of the list.
+  // product_id → burst of stock.changed that last moved it; the latest burst sits at the top.
   const [touched, setTouched] = useState({})
+  const burst = useRef({ at: 0, rank: 0 })
   const listRef = useRef(null)
   const { data, loading, error, setData, refetch } = query
   const list = Array.isArray(data) ? data : []
@@ -40,7 +42,11 @@ export default function StockBoard({ query, className }) {
     setScale((sc) => ({ ...sc, [p.product_id]: sc[p.product_id] ?? scaleOf(before) }))
     setData((list) => list.map((x) => (x.id === p.product_id ? { ...x, stock_qty: p.qty_after } : x)))
     setFlash((f) => ({ ...f, [p.product_id]: { delta: p.delta, at: Date.now() } }))
-    setTouched((m) => ({ ...m, [p.product_id]: e.id }))
+    const now = Date.now()
+    if (now - burst.current.at > BURST_MS) burst.current.rank += 1
+    burst.current.at = now
+    const rank = burst.current.rank
+    setTouched((m) => ({ ...m, [p.product_id]: rank }))
     listRef.current?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   })
 
