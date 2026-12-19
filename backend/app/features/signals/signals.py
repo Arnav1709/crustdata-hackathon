@@ -29,7 +29,7 @@ FESTIVAL_LEAD_DAYS = 3
 NEWS_MAX_MULTIPLIER = 1.5
 NEWS_MAX_SIGNALS = 3
 NEWS_LOOKBACK_DAYS = 14
-NEWS_TIMEOUT_S = 5.0  # one attempt: a slow web search must not hold up "Simulate 6 am"
+NEWS_TIMEOUT_S = 12  # live /web/search/live answers in ~6 s
 
 RAIN_MM, RAIN_DAYS, RAIN_X = 10.0, 2, 1.2
 RAIN_CATEGORIES = ["ors_hydration", "cold_cough", "mosquito_repellent", "rainwear"]
