@@ -63,7 +63,7 @@ def _owned(db: Session, shop: Shop, upload_id: int) -> Upload:
     upload = db.get(Upload, upload_id)
     if upload is None or upload.shop_id != shop.id:
         raise HTTPException(404, "upload not found")
-    return upload
+    return service.batch_primary(db, upload)
 
 
 @router.get("", response_model=list[UploadOut])

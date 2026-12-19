@@ -10,7 +10,8 @@ from app.features.ingest import extract, rows
 
 
 def _pdf_records(data: bytes):
-    lines = [line for _, page, _ in extract.pdf_pages(data) for line in page or []]
+    pages, _ = extract.pdf_pages(data)
+    lines = [line for _, page, _ in pages for line in page or []]
     return rows.records(lines)
 
 
@@ -191,6 +192,19 @@ def test_image_guards():
     small = io.BytesIO()
     Image.new("RGB", (20, 10)).save(small, "JPEG")
     assert extract.prepare_image(small.getvalue()) == (small.getvalue(), "image/jpeg")
+
+
+def test_huge_pdf_page_renders_small():
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(14400, 14400))  # PDF maximum: 3 GB at a fixed 150 dpi
+    c.rect(10, 10, 100, 100)
+    c.save()
+    started = time.perf_counter()
+    image = Image.open(io.BytesIO(extract.pdf_page_image(buf.getvalue(), 0)))
+    assert max(image.size) <= 2000
+    assert time.perf_counter() - started < 5
 
 
 def test_big_xlsx_parses_fast(sales_xlsx):

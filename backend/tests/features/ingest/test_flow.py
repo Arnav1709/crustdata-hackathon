@@ -1,9 +1,10 @@
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 
+from app.features.ingest import extract, service
 from app.models import (
     Job,
     Product,
@@ -350,7 +351,8 @@ def test_api_lists_reviews_confirms_and_scopes(
     body = {"picks": {"0": pcm.id, "2": "skip"}}
     resp = client.post(f"/api/uploads/{uid}/confirm", json=body, headers=headers)
     assert resp.status_code == 200 and resp.json()["status"] == "confirmed"
-    assert _count(db, Sale) == 2
+    # History is per day and product: "PCM 500" 3 + "Paracetamol 500mg" 1 on the same day.
+    assert [(s.qty, s.product_id) for s in db.scalars(select(Sale))] == [(4, pcm.id)]
     assert _count(db, Product) == 2  # "Mystery" skipped
     assert client.post(f"/api/uploads/{uid}/confirm", json={}, headers=headers).status_code == 409
 
@@ -378,3 +380,109 @@ def test_big_sales_xlsx_summary_and_confirm_speed(
     _tap(chat, inbound, f"ingest.confirm:{upload.id}")
     assert time.perf_counter() - started < 10
     assert _count(db, Sale) == 5000
+
+
+def test_history_excel_and_billing_pdf_dedupe_each_other(
+    db, send_file, run_jobs, chat, inbound, sales_xlsx, billing_pdf, make_product, bot_texts
+):
+    make_product(name="Paracetamol 500mg", stock_qty=50)
+    make_product(name="ORS sachets", stock_qty=40)
+    send_file(sales_xlsx(days=5, bills=False), "sales.xlsx")
+    run_jobs()
+    _tap(chat, inbound, f"ingest.confirm:{_upload(db).id}")
+    assert _count(db, Sale) == 10
+    # The same day-wise totals, printed as bills (one product per bill).
+    start = date.today() - timedelta(days=5)
+    bills = []
+    for i in range(5):
+        for j, (name, price) in enumerate((("Paracetamol 500mg", 15.0), ("ORS sachets", 22.0))):
+            bills.append((f"{i}{j}", start + timedelta(days=i), [(name, 2 + (i + j) % 5, price)]))
+    send_file(billing_pdf(bills), "bills_90d.pdf")
+    run_jobs()
+    assert _upload(db).kind == "sales_history"
+    _tap(chat, inbound, f"ingest.confirm:{_upload(db).id}")
+    assert _count(db, Sale) == 10
+    assert "0 sales" in bot_texts()[-1] and "10 duplicates skipped" in bot_texts()[-1]
+
+
+def test_dedupe_key_uses_the_shops_local_date(db, send_file, run_jobs, chat, inbound, make_product):
+    make_product(name="Paracetamol 500mg", stock_qty=50)
+    send_file(b"Date,Item,Qty\n18-12-2026,Paracetamol 500mg,3\n", "today.csv")
+    run_jobs()
+    upload = _upload(db)
+    upload.created_at = datetime(2026, 12, 18, 20, 0)  # 01:30 on the 19th in Asia/Kolkata
+    upload.status = "review"
+    db.commit()
+    _tap(chat, inbound, f"ingest.confirm:{upload.id}")
+    key = db.scalar(select(Sale.dedupe_key))
+    assert key.endswith("|2026-12-19|1"), key
+
+
+def test_pdf_page_cap_is_reported(
+    db, send_file, run_jobs, billing_pdf, make_product, bot_texts, monkeypatch
+):
+    make_product(name="Paracetamol 500mg", stock_qty=50)
+    monkeypatch.setattr(extract, "MAX_PDF_PAGES", 1)
+    day = date.today() - timedelta(days=1)
+    bills = [(str(n), day - timedelta(days=n), [("Paracetamol 500mg", 1, 15.0)]) for n in range(20)]
+    send_file(billing_pdf(bills), "long.pdf")
+    run_jobs()
+    upload = _upload(db)
+    assert (
+        upload.summary["pages"] >= 2
+        and upload.summary["unread_pages"] == upload.summary["pages"] - 1
+    )
+    assert "pages could not be read" in bot_texts()[-1]
+
+
+def test_scanned_pdf_page_goes_to_vision(db, send_file, run_jobs, fake_llm):
+    from io import BytesIO
+
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf, pagesize=(14400, 14400))
+    c.rect(10, 10, 100, 100)
+    c.save()
+    fake_llm.vision_results.append({"rows": [{"product_text": "ORS sachets", "qty": 4}]})
+    send_file(buf.getvalue(), "scan.pdf")
+    run_jobs()
+    assert [c[0] for c in fake_llm.calls] == ["vision_json"]
+    assert _upload(db).parsed["method"] == "pdf+vision"
+
+
+def test_parse_crash_marks_failed_and_allows_resend(
+    db, send_file, run_jobs, monkeypatch, bot_texts
+):
+    def boom(*a, **kw):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(service, "_match", boom)
+    data = b"Item,Qty\nSoap,4\n"
+    send_file(data, "list.csv")
+    run_jobs()
+    assert _upload(db).status == "failed"
+    assert bot_texts()[-1].startswith("❌ <b>list.csv</b>")
+    monkeypatch.undo()
+    send_file(data, "list.csv")
+    assert _upload(db).status == "received"
+
+
+def test_batch_member_id_resolves_to_the_batch(
+    client, db, shop, send_file, run_jobs, chat, inbound, photo, fake_llm, make_product
+):
+    pcm = make_product(name="Paracetamol 500mg", stock_qty=50)
+    for i in range(3):
+        fake_llm.vision_results.append({"rows": [{"product_text": "Paracetamol 500mg", "qty": 1}]})
+        send_file(photo(i), f"p{i}.jpg", kind="photo")
+    run_jobs()
+    ids = sorted(u.id for u in db.scalars(select(Upload)))
+    headers = {"X-Shop-Id": str(shop.id)}
+    assert client.get(f"/api/uploads/{ids[2]}", headers=headers).json()["id"] == ids[0]
+    _tap(chat, inbound, f"ingest.confirm:{ids[1]}")
+    db.refresh(pcm)
+    assert pcm.stock_qty == 3  # an undated photo batch is a stock count
+    assert {u.status for u in db.scalars(select(Upload))} == {"confirmed"}
+    assert (
+        client.post(f"/api/uploads/{ids[2]}/confirm", json={}, headers=headers).status_code == 409
+    )

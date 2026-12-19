@@ -28,7 +28,7 @@ def on_file(ctx: Ctx) -> list[Reply] | None:
 
 def _review_upload(ctx: Ctx, args: list[str]) -> tuple[Upload | None, list[Reply]]:
     """The upload when it's waiting for review, else the reply explaining why not."""
-    upload = ctx.owned(Upload, args[0] if args else "")
+    upload = service.batch_primary(ctx.db, ctx.owned(Upload, args[0] if args else ""))
     if upload.status == "review":
         return upload, []
     text = {
@@ -52,7 +52,7 @@ def confirm(ctx: Ctx, args: list[str]) -> list[Reply]:
 
 @action("ingest.cancel")
 def cancel(ctx: Ctx, args: list[str]) -> list[Reply]:
-    upload = ctx.owned(Upload, args[0] if args else "")
+    upload = service.batch_primary(ctx.db, ctx.owned(Upload, args[0] if args else ""))
     if upload.status not in service.OPEN:
         return _review_upload(ctx, args)[1]
     service.clear_pending_name(ctx.shop, upload)

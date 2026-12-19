@@ -7,7 +7,6 @@ import threading
 import time
 import zipfile
 from collections import deque
-from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -19,7 +18,7 @@ log = logging.getLogger(__name__)
 
 MAX_ROWS = 20_000
 MAX_COLS = 40
-MAX_PDF_PAGES = 60
+MAX_PDF_PAGES = 300  # text pages take ~60 ms each
 MAX_SCAN_PAGES = 15
 MAX_UNZIPPED = 150 * 1024 * 1024
 MAX_ZIP_RATIO = 200
@@ -176,28 +175,35 @@ def _page_lines(page) -> list[list]:
     return [cells for _, cells in items]
 
 
-def pdf_pages(data: bytes) -> Iterator[tuple[int, list[list] | None, str]]:
-    """(page number, lines, text) per page; lines None for a scanned page (no text layer)."""
+def pdf_pages(data: bytes) -> tuple[list[tuple[int, list[list] | None, str]], int]:
+    """([(page index, lines, text)] for up to MAX_PDF_PAGES, total page count).
+
+    lines is None for a scanned page (no text layer).
+    """
     import pdfplumber
 
     try:
         pdf = pdfplumber.open(io.BytesIO(data))
     except Exception as exc:
         raise Unreadable("corrupt") from exc
+    out = []
     with pdf:
         for i, page in enumerate(pdf.pages[:MAX_PDF_PAGES]):
             text = page.extract_text() or ""
-            if len(text.strip()) < 20:
-                yield i, None, text
-            else:
-                yield i, _page_lines(page), text
+            out.append((i, None if len(text.strip()) < 20 else _page_lines(page), text))
+        return out, len(pdf.pages)
 
 
 def pdf_page_image(data: bytes, index: int) -> bytes:
+    """JPEG of one scanned page, at most 2000 px on its long side whatever the page size."""
     import pdfplumber
 
     with pdfplumber.open(io.BytesIO(data)) as pdf:
-        img = pdf.pages[index].to_image(resolution=150).original
+        page = pdf.pages[index]
+        dpi = min(150, 2000 * 72 / max(page.width, page.height, 1))
+        if page.width * page.height * (dpi / 72) ** 2 > MAX_PIXELS:
+            raise Unreadable("too_big")
+        img = page.to_image(resolution=dpi).original
     buf = io.BytesIO()
     img.convert("RGB").save(buf, "JPEG", quality=85)
     return buf.getvalue()

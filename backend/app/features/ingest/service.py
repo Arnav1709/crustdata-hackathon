@@ -6,7 +6,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import escape
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ from app.db import utcnow
 from app.events import emit
 from app.features.ingest import extract
 from app.features.ingest import rows as rowlib
-from app.models import Job, Product, ProductBatch, Shop, Upload
+from app.models import Job, Product, ProductBatch, Sale, Shop, Upload
 from app.storage import StoredFile
 
 log = logging.getLogger(__name__)
@@ -83,6 +83,12 @@ def event_payload(upload: Upload) -> dict:
         "filename": upload.filename,
         "summary": upload.summary,
     }
+
+
+def batch_primary(db: Session, upload: Upload) -> Upload:
+    """A batch's later photos point at the first one, which holds the rows and the review."""
+    first = (upload.parsed or {}).get("batch_of")
+    return (db.get(Upload, first) or upload) if first else upload
 
 
 def members(db: Session, upload: Upload) -> list[Upload]:
@@ -281,8 +287,9 @@ def _extract(db, shop, uploads: list[Upload], channel) -> tuple[list[dict], dict
     if ftype != "pdf":
         raise extract.Unreadable("corrupt")
     lines, texts, scanned = [], [], []
-    for index, page_lines, text in extract.pdf_pages(data):
-        info["pages"] = index + 1
+    pages, total = extract.pdf_pages(data)
+    info["pages"], info["unread"] = total, total - len(pages)
+    for index, page_lines, text in pages:
         if page_lines is None:
             scanned.append(index)
         else:
@@ -294,13 +301,15 @@ def _extract(db, shop, uploads: list[Upload], channel) -> tuple[list[dict], dict
         got = extract.text_rows(info["text"])
         recs, info["method"] = [r for r in map(rowlib.clean, got or []) if r], "pdf+llm"
     if scanned:
-        images = [
-            (extract.pdf_page_image(data, i), "image/jpeg")
-            for i in scanned[: extract.MAX_SCAN_PAGES]
-        ]
-        page_recs, unread = _vision(db, shop, primary, images, channel)
+        images = []
+        for i in scanned[: extract.MAX_SCAN_PAGES]:
+            try:
+                images.append((extract.pdf_page_image(data, i), "image/jpeg"))
+            except extract.Unreadable:
+                pass
+        page_recs, unread = _vision(db, shop, primary, images, channel) if images else ([], 0)
         recs += page_recs
-        info["unread"] = unread + len(scanned) - len(images)
+        info["unread"] += unread + len(scanned) - len(images)
         info["method"] += "+vision"
     return recs, info
 
@@ -341,16 +350,23 @@ def _match(db: Session, shop_id: int, recs: list[dict]) -> list[dict]:
     return recs
 
 
-def parse(db: Session, job: Job) -> None:
-    shop = db.get(Shop, job.shop_id)
+def _job_uploads(db: Session, job: Job) -> list[Upload]:
     payload = job.payload or {}
-    channel = payload.get("channel")
-    q = select(Upload).where(Upload.shop_id == shop.id, Upload.status.in_(("received", "parsing")))
+    q = select(Upload).where(
+        Upload.shop_id == job.shop_id, Upload.status.in_(("received", "parsing"))
+    )
     if payload.get("batch_key"):
         q = q.where(Upload.batch_key == payload["batch_key"])
     else:
         q = q.where(Upload.id.in_(payload.get("upload_ids") or []))
-    uploads = list(db.scalars(q.order_by(Upload.id)))
+    return list(db.scalars(q.order_by(Upload.id)))
+
+
+def parse(db: Session, job: Job) -> None:
+    shop = db.get(Shop, job.shop_id)
+    payload = job.payload or {}
+    channel = payload.get("channel")
+    uploads = _job_uploads(db, job)
     if not uploads:
         return
     primary = uploads[0]
@@ -405,6 +421,14 @@ def parse(db: Session, job: Job) -> None:
     outbox.deliver(db, shop, replies, channel=channel)
 
 
+def fail_job(db: Session, job: Job) -> None:
+    """Last attempt failed: mark the uploads failed so the file can be sent again."""
+    db.rollback()
+    if uploads := _job_uploads(db, job):
+        _fail(db, db.get(Shop, job.shop_id), uploads, "corrupt", (job.payload or {}).get("channel"))
+        db.commit()
+
+
 def _fail(db, shop, uploads, reason, channel) -> None:
     for u in uploads:
         u.status, u.error, u.summary = "failed", reason, None
@@ -449,6 +473,7 @@ def unclear(upload: Upload) -> list[dict]:
                 "norm": norm,
                 "text": row["product_text"],
                 "candidates": match["candidates"],
+                "decision": decide(row, picks, upload.kind),
             }
         )
     return out
@@ -711,9 +736,15 @@ def _apply_stock(db, upload, kind, grouped, created) -> dict:
 
 
 def _apply_sales(db, shop, upload, kind, resolved) -> dict:
-    """FR-11 keys: day|bill|pid, else day|pid|qty|amount|<upload date>|<nth identical row>."""
-    upload_day = upload.created_at.date().isoformat()
+    """FR-11 keys: day|bill|pid, else day|pid|qty|amount|<upload date>|<nth identical row>.
+
+    History is kept per day and product (key day|pid), so a day-wise Excel export and a bill-wise
+    PDF of the same sales dedupe against each other; days already imported from a file are skipped.
+    """
+    tz = ZoneInfo(shop.timezone or settings.TIMEZONE)
+    upload_day = upload.created_at.replace(tzinfo=UTC).astimezone(tz).date().isoformat()
     today = local_today(shop).isoformat()
+    history = kind == "sales_history"
     lines: dict[str, dict] = {}
     seen: Counter = Counter()
     skipped = 0
@@ -722,7 +753,9 @@ def _apply_sales(db, shop, upload, kind, resolved) -> dict:
         if not day or not row.get("qty"):
             skipped += 1
             continue
-        if row.get("bill_no"):
+        if history:
+            key = f"{day}|{product.id}"
+        elif row.get("bill_no"):
             key = f"{day}|{row['bill_no']}|{product.id}"
         else:
             base = f"{day}|{product.id}|{row['qty']:g}|{row.get('amount') or 0:g}|{upload_day}"
@@ -738,10 +771,26 @@ def _apply_sales(db, shop, upload, kind, resolved) -> dict:
                 "day": day,
                 "qty": row["qty"],
                 "amount": row.get("amount"),
-                "bill_no": row.get("bill_no"),
+                "bill_no": None if history else row.get("bill_no"),
             }
+    taken: set[tuple[str, int]] = set()
+    if history and lines:
+        days = [line["day"] for line in lines.values()]
+        taken = {
+            (d.isoformat(), pid)
+            for d, pid in db.execute(
+                select(Sale.day, Sale.product_id).where(
+                    Sale.shop_id == shop.id,
+                    Sale.source == "upload",
+                    Sale.day.between(date.fromisoformat(min(days)), date.fromisoformat(max(days))),
+                )
+            )
+        }
     added, dups, sold, bills = 0, 0, defaultdict(float), set()
     for key, line in lines.items():
+        if (line["day"], line["product"].id) in taken:
+            dups += 1
+            continue
         sale = stock.record_sale(
             db,
             line["product"],

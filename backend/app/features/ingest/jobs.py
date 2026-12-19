@@ -7,4 +7,9 @@ from app.models import Job
 
 @job("ingest.parse")
 def parse_upload(db: Session, j: Job) -> None:
-    service.parse(db, j)
+    try:
+        service.parse(db, j)
+    except Exception:
+        if j.attempts + 1 >= j.max_attempts:
+            service.fail_job(db, j)
+        raise

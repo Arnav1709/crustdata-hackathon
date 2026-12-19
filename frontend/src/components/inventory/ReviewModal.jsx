@@ -157,8 +157,7 @@ export default function ReviewModal({ uploadId, onClose }) {
               <p className="mb-3 text-sm text-muted">{t('inventory.modal.unclearBody')}</p>
               <ul className="grid gap-2 sm:grid-cols-2">
                 {s.unclear.map((item) => {
-                  const row = u.rows.find((r) => r.row === item.row)
-                  const value = picks[item.norm]?.value ?? String(row?.decision ?? 'skip')
+                  const value = picks[item.norm]?.value ?? String(item.decision)
                   return (
                     <li key={item.norm} className="flex items-center gap-2 rounded-control border-2 bg-surface px-3 py-2">
                       <span className="w-28 shrink-0 truncate text-sm font-bold" title={item.text}>{item.text}</span>
