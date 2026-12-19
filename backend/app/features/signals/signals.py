@@ -303,10 +303,12 @@ def fetch_news(db: Session, shop: Shop) -> list[dict] | None:
         "sources": ["news"],
         "start_date": int(time.time()) - NEWS_LOOKBACK_DAYS * 86400,
     }
-    data = crustdata.post(
-        "/web/search/live", body, db=db, shop_id=shop.id, timeout=NEWS_TIMEOUT_S, retry=False
-    )
-    if data is None and settings.DEMO_MODE:
+    data = None
+    if settings.DEMO_NEWS != "fixture":
+        data = crustdata.post(
+            "/web/search/live", body, db=db, shop_id=shop.id, timeout=NEWS_TIMEOUT_S, retry=False
+        )
+    if data is None and (settings.DEMO_MODE or settings.DEMO_NEWS == "fixture"):
         data = json.loads((HERE / "fixtures" / "demo_news.json").read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         return None

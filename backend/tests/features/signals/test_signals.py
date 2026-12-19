@@ -261,3 +261,14 @@ def test_news_single_short_attempt_and_failure_not_cached(
     assert [s["title"] for s in signals.news_signals(db, shop, DAY)] == [
         "Dengue cases rising in Nagpur"
     ]
+
+
+def test_demo_news_switch_skips_crustdata(db, shop, respx_mock, fake_llm, run_jobs, monkeypatch):
+    monkeypatch.setattr(settings, "DEMO_NEWS", "fixture")
+    monkeypatch.setattr(settings, "CRUSTDATA_API_KEY", "set-but-unused")
+    respx_mock.get(OPEN_METEO).mock(side_effect=httpx.ConnectTimeout("slow"))
+    crust = respx_mock.post(url__regex=r".*/web/search/live").mock(return_value=httpx.Response(500))
+    run_signals(db, shop)
+    run_jobs()
+    assert not crust.called
+    assert "Dengue cases rising in Nagpur" in titles(db)

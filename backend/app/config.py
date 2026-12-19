@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""  # empty = sqlite:///<DATA_DIR>/app.db
 
     DEMO_MODE: bool = False
+    DEMO_NEWS: str = ""  # "fixture": signals use the demo news file instead of Crustdata
     DEMO_LINK_CODE: str = ""  # `/start demo-<code>` moves the demo shop to another Telegram chat
     DEMO_UPI_VPA: str = "9798464041@upi"  # payee of every demo pay page
     DEMO_VENDOR_PHONE: str = ""  # real WhatsApp number for demo vendor Mahesh Traders; empty = fake
