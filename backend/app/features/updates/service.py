@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app import stock
 from app.agent.types import Button, Ctx, Reply
 from app.config import settings
+from app.features.updates import parse
 from app.matching import match_product, save_alias
 from app.models import Product, ProductAlias, ProductBatch, Sale, Shop
 
@@ -48,11 +49,7 @@ def catalog(db: Session, shop: Shop) -> list[str]:
     products = db.execute(
         select(Product.id, Product.name, Product.unit).where(Product.shop_id == shop.id)
     ).all()
-    aliases: dict[int, list[str]] = {}
-    for alias, pid in db.execute(
-        select(ProductAlias.alias, ProductAlias.product_id).where(ProductAlias.shop_id == shop.id)
-    ):
-        aliases.setdefault(pid, []).append(alias)
+    aliases = _aliases(db, shop.id)
     avgs = daily_avgs(db, shop.id, local_today(shop))
     return [
         f"{name} | {', '.join(aliases.get(pid, [])) or '-'} | ~{fmt(avgs.get(pid, 0))} {unit}/day"
@@ -91,9 +88,29 @@ def _which_entry(item: dict, match, min_score: float = 0) -> dict:
     }
 
 
-def handle_update(ctx: Ctx, items: list[dict], source: str) -> list[Reply]:
-    """Matched, plausible items apply in this transaction; the rest are asked one at a time."""
+def _aliases(db: Session, shop_id: int) -> dict[int, list[str]]:
+    by_product: dict[int, list[str]] = {}
+    for alias, pid in db.execute(
+        select(ProductAlias.alias, ProductAlias.product_id).where(ProductAlias.shop_id == shop_id)
+    ):
+        by_product.setdefault(pid, []).append(alias)
+    return by_product
+
+
+def _grounded(heard: str, product: Product, aliases: list[str], qty: float) -> bool:
+    """LLM items only: the product and its quantity must be audible in what was said."""
+    names = [product.name, *aliases]
+    return parse.evidenced(heard, names) and parse.quantity_heard(heard, qty)
+
+
+def handle_update(
+    ctx: Ctx, items: list[dict], source: str, heard: str | None = None
+) -> list[Reply]:
+    """Matched, plausible items apply in this transaction; the rest are asked one at a time.
+
+    heard: the text an LLM parsed; its items are confirmed unless grounded in it."""
     avgs = daily_avgs(ctx.db, ctx.shop.id, local_today(ctx.shop))
+    aliases = _aliases(ctx.db, ctx.shop.id) if heard else {}
     lines, pending, applied, seen = [], [], [], set()
     for item in items:
         match = match_product(ctx.db, ctx.shop.id, item["product_text"])
@@ -105,6 +122,9 @@ def handle_update(ctx: Ctx, items: list[dict], source: str) -> list[Reply]:
             pending.append({**item, "check": "again", "options": [[product.id, product.name]]})
             continue
         seen.add(product.id)
+        if heard and not _grounded(heard, product, aliases.get(product.id, []), item["quantity"]):
+            pending.append({**item, "check": "heard", "options": [[product.id, product.name]]})
+            continue
         if implausible(item, avgs.get(product.id, 0)):
             pending.append(
                 {
@@ -147,6 +167,16 @@ def ask(ctx: Ctx, entry: dict) -> Reply:
     text = escape(entry["product_text"])
     pick = f"updates.pick:{entry['id']}"
     skip = [Button(ctx.t("Skip", "छोड़ें"), action=f"{pick}:skip")]
+    if entry["check"] == "heard":
+        pid, name = entry["options"][0]
+        change = f"{_sign(entry['kind'])}{fmt(entry['quantity'])}"
+        body = ctx.t(
+            f"Did you say <b>{escape(name)} {change}</b>? I'm not sure I heard it right. "
+            "Tap ✓, type the right number, or Skip and say it again.",
+            f"क्या आपने <b>{escape(name)} {change}</b> कहा? ठीक से सुनाई नहीं दिया। "
+            "सही है तो ✓ दबाएं, सही संख्या लिखें, या छोड़ें और दोबारा बोलें।",
+        )
+        return Reply(body, [[Button(f"✓ {change}", action=f"{pick}:{pid}")], skip])
     if entry["check"] == "again":
         pid, name = entry["options"][0]
         change = f"{_sign(entry['kind'])}{fmt(entry['quantity'])}"

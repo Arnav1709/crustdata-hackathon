@@ -1,7 +1,10 @@
 """Message → {"intent", "items", "question", "vendor_name"}: rules first, else one LLM call."""
 
 import re
+from functools import cache
 from typing import Any
+
+from rapidfuzz import fuzz
 
 from app import llm
 from app.matching import normalize
@@ -230,6 +233,77 @@ def rule_parse(text: str | None) -> dict | None:
         return {"intent": "question", "items": [], "question": question} if question else None
     items = _items(text or "")
     return {"intent": "update", "items": items, "question": None} if items else None
+
+
+# English letter names as normalize() spells them ("ओआरएस" → "oares" → "ors").
+LETTER_NAMES = {
+    "e": "a", "ae": "a", "bi": "b", "si": "c", "di": "d", "i": "e", "ef": "f", "eph": "f",
+    "ji": "g", "ech": "h", "aich": "h", "ai": "i", "je": "j", "ke": "k", "el": "l", "em": "m",
+    "en": "n", "o": "o", "pi": "p", "kyu": "q", "ar": "r", "aar": "r", "es": "s", "ti": "t",
+    "yu": "u", "vi": "v", "dablyu": "w", "eks": "x", "vai": "y", "zed": "z", "jed": "z",
+}  # fmt: skip
+EVIDENCE_SCORE = 75
+_SOUNDS = [(r"c(?=[eiy])", "s"), ("c", "k"), ("q", "k"), ("x", "ks"), ("z", "j"), ("j", "g")]
+_SOUNDS += [("w", "v"), ("ph", "f"), ("h", ""), (r"(?<=.)[aeiouy]", ""), (r"(.)\1+", r"\1")]
+
+
+@cache
+def _acronym(token: str) -> str | None:
+    """'pisiem' → 'pcm' when the whole token spells English letters, else None."""
+    if not token:
+        return ""
+    for size in (6, 4, 3, 2, 1):
+        letter = LETTER_NAMES.get(token[:size])
+        rest = _acronym(token[size:]) if letter else None
+        if rest is not None:
+            return letter + rest
+    return None
+
+
+@cache
+def _skeleton(word: str) -> str:
+    """Consonant outline that survives Hindi transliteration: paracetamol, perasitamul → prstml."""
+    for pattern, repl in _SOUNDS:
+        word = re.sub(pattern, repl, word)
+    return word
+
+
+def _heard_forms(text: str) -> set[str]:
+    tokens = _collapse_letters(normalize(text).split())
+    forms = {t for t in tokens if t not in NUMBER_WORDS}  # "panch" is 5, not "pan"
+    forms |= {a + b for a, b in zip(tokens, tokens[1:], strict=False)}
+    forms |= {a for t in tokens if len(t) > 1 and (a := _acronym(t))}
+    return {f for f in forms if not f.isdigit()}
+
+
+def _sounds_like(term: str, form: str) -> bool:
+    if len(term) <= 3:  # one edit in three letters is 67, so short names need the same start
+        near = 3 <= len(form) <= len(term) + 1 and form[0] == term[0]
+        near = near and fuzz.ratio(term, form) >= 66
+        return (term in form and len(form) <= len(term) + 2) or near
+    if fuzz.ratio(term, form) >= EVIDENCE_SCORE:
+        return True
+    a, b = _skeleton(term), _skeleton(form)
+    return min(len(a), len(b)) >= 3 and a[0] == b[0] and fuzz.ratio(a, b) >= EVIDENCE_SCORE
+
+
+def evidenced(text: str, names: list[str]) -> bool:
+    """True when some word of a product name or alias is audible in the message text."""
+    forms = _heard_forms(text)
+    for name in names:
+        norm = normalize(name)
+        terms = {w for w in norm.split() if len(w) >= 3 and not w.isdigit()}
+        terms |= {norm.replace(" ", "")} if " " in norm else set()
+        if any(_sounds_like(term, form) for term in terms for form in forms):
+            return True
+    return False
+
+
+def quantity_heard(text: str, qty: float) -> bool:
+    """The quantity appears in the text as digits or a number word."""
+    said = {float(t) for t in _tokens(text) if t.isdigit()}
+    said |= {float(n.replace(",", ".")) for n in re.findall(r"\d+(?:[.,]\d+)?", text)}
+    return float(qty) in said
 
 
 def is_help(text: str | None) -> bool:

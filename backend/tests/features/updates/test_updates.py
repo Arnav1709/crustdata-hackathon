@@ -99,7 +99,7 @@ def test_voice_falls_back_to_rules_when_llm_fails(chat, inbound, db, pharmacy, f
 
 
 def test_implausible_quantity_asks_before_writing(chat, inbound, db, pharmacy, fake_llm):
-    fake_llm.transcribe_results.append("से 35 और पीसीएम 12 बिका")
+    fake_llm.transcribe_results.append("सेट्रीज़ीन 35 और पीसीएम 12 बिका")
     fake_llm.chat_results.append(
         {"intent": "update", "items": [item("Cetirizine 10mg", 35), item("Paracetamol 500mg", 12)]}
     )
@@ -300,7 +300,7 @@ def test_handle_overhead_with_40_products(chat, inbound, make_product, pharmacy,
 
 
 def test_product_named_twice_is_asked(chat, inbound, db, pharmacy, fake_llm):
-    fake_llm.transcribe_results.append("वितामिन C 15 और 20 ए 6 बिके")
+    fake_llm.transcribe_results.append("पीसीएम 5 और पीसीएम 6 बिके")
     fake_llm.chat_results.append(
         {"intent": "update", "items": [item("Paracetamol 500mg", 5), item("Paracetamol 500mg", 6)]}
     )
@@ -330,3 +330,42 @@ def test_stt_retries_on_large_v3(chat, inbound, db, pharmacy, fake_llm, monkeypa
     chat(voice_note(inbound))
     assert fake_llm.stt_models == [None, "whisper-large-v3"]
     assert stock_of(db, pharmacy["pcm"]) == 33
+
+
+def test_ungrounded_llm_item_is_not_written(chat, inbound, db, pharmacy, fake_llm):
+    fake_llm.transcribe_results.append("B-STRIP O-R-S-I")  # said: बीस स्ट्रिप ओआरएस आए
+    fake_llm.chat_results.append(
+        {"intent": "update", "items": [item("Paracetamol 500mg", 1, "received")]}
+    )
+    messages = chat(voice_note(inbound))
+    assert stock_of(db, pharmacy["pcm"]) == 45
+    ask = messages[1]["payload"]
+    assert "Paracetamol 500mg +1" in ask["text"] and "दोबारा" in ask["text"]
+    assert [b["text"] for row in ask["buttons"] for b in row] == ["✓ +1", "छोड़ें"]
+    assert texts(chat(inbound("text", text="20"))) == ["सुन लिया ✓\nParacetamol 500mg +20 (बचे 65)"]
+
+
+def test_grounded_misheard_names_still_write(chat, inbound, db, pharmacy, fake_llm):
+    fake_llm.transcribe_results.append("आज पेरा सितामूल बारे, O.R.S. 8 और से 35 बिका")
+    fake_llm.chat_results.append(
+        {
+            "intent": "update",
+            "items": [
+                item("Paracetamol 500mg", 12),
+                item("ORS sachets", 8),
+                item("Cetirizine 10mg", 5),
+            ],
+        }
+    )
+    messages = chat(voice_note(inbound))
+    assert messages[1]["payload"]["text"] == (
+        "सुन लिया ✓\nParacetamol 500mg −12 (बचे 33)\nORS sachets −8 (बचे 52)"
+    )
+    assert "Cetirizine 10mg −5" in messages[2]["payload"]["text"]  # "से 35" is asked, not written
+    assert stock_of(db, pharmacy["cet"]) == 45
+
+
+def test_llm_quantity_must_be_said(chat, inbound, db, pharmacy, fake_llm):
+    fake_llm.chat_results.append({"intent": "update", "items": [item("ORS sachets", 9)]})
+    chat(inbound("text", text="ORS 2.5 aur thoda sa bika"))
+    assert stock_of(db, pharmacy["ors"]) == 60
