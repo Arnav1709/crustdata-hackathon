@@ -111,7 +111,22 @@ function ProductQuotes({ group, busy, act, onReply, onPay }) {
       ),
     },
     { key: 'price', header: t('vendors.quotes.price'), align: 'right', className: 'tabular-nums', render: (q) => (q.price_per_unit != null ? formatINR(q.price_per_unit, lang) : '—') },
-    { key: 'total', header: t('vendors.quotes.total'), align: 'right', className: 'tabular-nums font-semibold', render: (q) => (q.total != null ? formatINR(q.total, lang) : '—') },
+    {
+      key: 'total',
+      header: t('vendors.quotes.total'),
+      align: 'right',
+      className: 'tabular-nums font-semibold',
+      render: (q) => (
+        <span className="flex flex-col items-end gap-1">
+          {q.total != null ? formatINR(q.total, lang) : '—'}
+          {q.stated_total != null && (
+            <Badge tone="chili" icon={TriangleAlert} title={t('vendors.quotes.statedHint')}>
+              {t('vendors.quotes.stated', { amount: formatINR(q.stated_total, lang) })}
+            </Badge>
+          )}
+        </span>
+      ),
+    },
     {
       key: 'delivery',
       header: t('vendors.quotes.delivery'),

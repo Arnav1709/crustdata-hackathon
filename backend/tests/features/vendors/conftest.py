@@ -18,6 +18,7 @@ class FakeCrustdata:
         self.data = search.load_fixture()
         self.near: int | None = None
         self.latency = 0.0
+        self.fail: dict[str, int] = {}  # path → number of upcoming calls answered 429
         self.bodies: dict[str, list[dict]] = {}
         for path in (search.COMPANY_SEARCH, search.PERSON_SEARCH, search.CONTACT_ENRICH):
             router.post(BASE + path).mock(side_effect=self._handler(path))
@@ -28,6 +29,9 @@ class FakeCrustdata:
             self.bodies.setdefault(path, []).append(body)
             if self.latency:
                 time.sleep(self.latency)
+            if self.fail.get(path):
+                self.fail[path] -= 1
+                return httpx.Response(429, json={"error": {"type": "rate_limit_error"}})
             data = copy.deepcopy(search.from_fixture(self.data, path, body))
             if path == search.COMPANY_SEARCH and self.near is not None:
                 radius = body["filters"]["conditions"][0]["value"]["distance"]

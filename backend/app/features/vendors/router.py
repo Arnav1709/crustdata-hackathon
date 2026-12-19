@@ -65,6 +65,7 @@ class QuoteOut(BaseModel):
     delivery_days: int | None
     total: float | None
     late: bool
+    stated_total: float | None
     reply_raw: str | None
     wa_link: str | None
     upi_link: str | None
@@ -105,6 +106,7 @@ def _quote_out(db: Session, shop: Shop, q: QuoteRequest, left: dict) -> QuoteOut
         delivery_days=q.delivery_days,
         total=q.total,
         late=days is not None and q.delivery_days is not None and q.delivery_days > days,
+        stated_total=quotes.stated_total(q),
         reply_raw=q.reply_raw,
         wa_link=quotes.quote_wa_link(shop, q, vendor, product),
         upi_link=quotes.quote_upi_link(q, vendor, product),
@@ -170,15 +172,25 @@ def search_vendors(
 def list_quotes(
     status: str | None = Query(None),
     product_id: int | None = Query(None),
+    limit: int = Query(200, ge=1, le=500),
     shop: Shop = Depends(current_shop),
     db: Session = Depends(get_db),
 ):
+    """Newest first. Expiry is computed on read, so `expired` also matches stored drafted/sent."""
     q = select(QuoteRequest).where(QuoteRequest.shop_id == shop.id)
     if product_id is not None:
         q = q.where(QuoteRequest.product_id == product_id)
+    wanted = set(status.split(",")) if status else None
+    if wanted:
+        stored = wanted | (set(quotes.AWAITING) if "expired" in wanted else set())
+        q = q.where(QuoteRequest.status.in_(stored))
     left: dict = {}
-    rows = [_quote_out(db, shop, r, left) for r in db.scalars(q.order_by(QuoteRequest.id.desc()))]
-    return [r for r in rows if status is None or r.status in status.split(",")]
+    rows = db.scalars(q.order_by(QuoteRequest.id.desc()).limit(limit))
+    return [
+        out
+        for out in (_quote_out(db, shop, r, left) for r in rows)
+        if wanted is None or out.status in wanted
+    ]
 
 
 @quotes_router.post("/{quote_id}/reply", response_model=QuoteOut)

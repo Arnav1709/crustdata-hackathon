@@ -227,15 +227,20 @@ def record_reply(
     db: Session, q: QuoteRequest, text: str, parsed: dict, product: Product
 ) -> QuoteRequest:
     transition(db, q, "replied")
-    price, total = parsed.get("price_per_unit"), parsed.get("total")
-    if price is None and total is not None and q.quantity:
-        price = round(total / q.quantity, 2)
-    if price is not None:
-        total = round(price * q.quantity, 2) if total is None else total
+    price, stated = parsed.get("price_per_unit"), parsed.get("total")
+    if price is None and stated is not None and q.quantity:
+        price = round(stated / q.quantity, 2)
+    # We pay price × quantity; a vendor total that disagrees is kept only as a warning.
+    total = round(price * q.quantity, 2) if price is not None else None
+    mismatch = stated is not None and total and abs(stated - total) > 0.01 * total
     q.price_per_unit, q.total = price, total
     q.delivery_days = parsed.get("delivery_days")
     q.reply_raw = (text or "")[:2000]
-    q.meta = {**(q.meta or {}), "parsed_by": parsed.get("method")}
+    q.meta = {
+        **(q.meta or {}),
+        "parsed_by": parsed.get("method"),
+        "stated_total": stated if mismatch else None,
+    }
     db.flush()
     emit_quote(db, q)
     return q
@@ -307,6 +312,11 @@ def comparison(db: Session, product: Product) -> tuple[list[Row], list[Vendor], 
     return answered, waiting, left
 
 
+def stated_total(q: QuoteRequest) -> float | None:
+    """Vendor's own total when it differs from price × quantity by more than 1%."""
+    return (q.meta or {}).get("stated_total")
+
+
 def comparison_reply(db: Session, shop: Shop, product: Product) -> Reply:
     rows, waiting, left = comparison(db, product)
     name = html.escape(product.name)
@@ -324,6 +334,12 @@ def comparison_reply(db: Session, shop: Shop, product: Product) -> Reply:
         )
         if q.status == "approved":
             line += tr(shop, " · approved", " · मंज़ूर")
+        if stated_total(q) is not None:
+            line += tr(
+                shop,
+                f"\n   ⚠️ vendor wrote total {money(stated_total(q))}; check with them",
+                f"\n   ⚠️ विक्रेता ने कुल {money(stated_total(q))} लिखा; उनसे पक्का करें",
+            )
         if r.late:
             line += tr(
                 shop,

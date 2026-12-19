@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 import time
 from datetime import timedelta
 
@@ -232,7 +233,7 @@ def test_phone_numbers_never_logged(chat, inbound, run_jobs, db, paracetamol, cr
 
 
 def test_phone_parsing():
-    assert search.normalize_phone("098900 12345") == "+919890012345"
+    assert search.normalize_phone("090000 00199") == "+919000000199"
     assert search.normalize_phone("+1 415-555-0100") == "+14155550100"
     assert search.normalize_phone("12345") is None
     row = {
@@ -240,17 +241,17 @@ def test_phone_parsing():
             {
                 "person_data": {
                     "contact": {
-                        "phone_numbers": ["+1 415-555-0100", "+91 98900 12345"],
+                        "phone_numbers": ["+1 415-555-0100", "+91 90000 00198"],
                         "phone_numbers_info": [
                             {"country_code": "+1", "phone_number": "4155550100", "type": "work"},
-                            {"country_code": "+91", "phone_number": "9890012345", "type": "mobile"},
+                            {"country_code": "+91", "phone_number": "9000000198", "type": "mobile"},
                         ],
                     }
                 }
             }
         ]
     }
-    assert search.parse_phone([row]) == "+919890012345"
+    assert search.parse_phone([row]) == "+919000000198"
     assert search.parse_phone([]) is None
     assert (
         search.parse_companies(
@@ -258,15 +259,104 @@ def test_phone_parsing():
                 "companies": [
                     {
                         "crustdata_company_id": 1,
-                        "basic_info": {"name": "X", "website": "https://wa.me/919890012345"},
+                        "basic_info": {"name": "X", "website": "https://wa.me/919000000197"},
                     }
                 ]
             }
         )[0]["wa_phone"]
-        == "+919890012345"
+        == "+919000000197"
     )
     assert (
         search.title_score("Managing Partner")
         > search.title_score("Sales Executive")
         > search.title_score("QA")
+    )
+
+
+def test_concurrent_searches_in_one_group_spend_once(db, shop, paracetamol, make_product, crust):
+    from app import db as database
+    from app.models import Product, Shop
+
+    ors = make_product(name="ORS sachets", category="ors_hydration", unit="sachet")
+    crust.latency = 0.2
+    errors = []
+
+    def run(product_id):
+        try:
+            with database.write_session() as s:
+                search.find_vendors(s, s.get(Shop, shop.id), s.get(Product, product_id))
+                s.commit()
+        except Exception as exc:  # surfaced below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(pid,)) for pid in (paracetamol.id, ors.id)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert not errors
+    assert crust.calls(search.COMPANY_SEARCH) == 1
+    db.expire_all()
+    ids = [v.crustdata_company_id for v in db.scalars(select(Vendor))]
+    assert len(ids) == len(set(ids))
+
+
+def test_failed_lookups_are_retried_not_cached(chat, inbound, run_jobs, db, paracetamol, crust):
+    from app.models import KV
+
+    crust.fail[search.CONTACT_ENRICH] = 99
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    assert db.scalar(select(KV)) is None  # no 30-day marker after a failed call
+    failed_people = {b["crustdata_person_ids"][0] for b in crust.bodies[search.CONTACT_ENRICH]}
+    with_people = {
+        str(role["crustdata_company_id"])
+        for p in crust.data[search.PERSON_SEARCH]["profiles"]
+        for role in p["experience"]["employment_details"]["current"]
+    }
+    phoneless = {
+        v.crustdata_company_id for v in db.scalars(select(Vendor).where(Vendor.phone.is_(None)))
+    }
+    assert not phoneless & with_people  # failed lookups are not cached as "no phone"
+
+    crust.fail.clear()
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    retried = {
+        b["crustdata_person_ids"][0]
+        for b in crust.bodies[search.CONTACT_ENRICH][len(failed_people) :]
+    }
+    assert failed_people & retried
+    assert len(db.scalars(select(Vendor).where(Vendor.phone.is_not(None))).all()) >= 5
+    assert db.scalar(select(KV)) is not None
+
+
+def test_failed_person_search_sets_no_marker(chat, inbound, run_jobs, db, paracetamol, crust):
+    from app.models import KV
+
+    crust.fail[search.PERSON_SEARCH] = 2
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    assert db.scalar(select(KV)) is None
+
+
+def test_demo_search_sets_no_marker_so_reset_reruns(
+    chat, inbound, run_jobs, events_of, db, paracetamol, monkeypatch
+):
+    from app.models import KV
+
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    assert db.scalar(select(KV)) is None
+    for row in db.scalars(select(QuoteRequest)):
+        db.delete(row)
+    for row in db.scalars(select(Vendor).where(Vendor.source != "crustdata")):
+        db.delete(row)
+    db.commit()
+    chat(inbound("callback", action=f"vendors.find:{paracetamol.id}"))
+    run_jobs()
+    assert (events_of("vendor.search")[-1]["source"], events_of("vendor.search")[-1]["count"]) == (
+        "demo",
+        5,
     )

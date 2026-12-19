@@ -232,6 +232,14 @@ def approve(ctx: Ctx, args: list[str]) -> list[Reply]:
         f"<b>{html.escape(vendor.name)}</b> से <b>{html.escape(product.name)}</b>, {amount}, "
         f"{quotes.money(q.price_per_unit)} के रेट से = <b>{quotes.money(q.total)}</b>{days}। ऑर्डर करें?",
     )
+    stated = quotes.stated_total(q)
+    if stated is not None:
+        text += ctx.t(
+            f"\n⚠️ The vendor wrote a total of {quotes.money(stated)}. "
+            f"You'll pay {quotes.money(q.total)} (price × quantity), so check with them first.",
+            f"\n⚠️ विक्रेता ने कुल {quotes.money(stated)} लिखा है। भुगतान "
+            f"{quotes.money(q.total)} (रेट × मात्रा) का होगा, पहले उनसे पक्का कर लें।",
+        )
     buttons = [
         [
             Button(ctx.t("✅ Confirm order", "✅ ऑर्डर पक्का करें"), action=f"quotes.confirm:{q.id}"),

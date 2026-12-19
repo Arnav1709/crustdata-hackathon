@@ -2,7 +2,7 @@ import html
 import logging
 import time
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent import outbox
@@ -11,7 +11,7 @@ from app.events import emit
 from app.features.vendors import quotes, search
 from app.features.vendors.quotes import tr
 from app.jobs import enqueue, job
-from app.models import Event, Job, Product, Shop
+from app.models import Job, Product, Shop
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,6 @@ def vendors_search(db: Session, j: Job) -> None:
         return
     channel = j.payload.get("channel")
     qty = j.payload.get("quantity") or quotes.default_quantity(db, product)
-    first_event = db.scalar(select(func.max(Event.id))) or 0
     emit(db, shop.id, "vendor.search", {"product_id": product.id, "status": "started"})
     db.commit()
 
@@ -60,7 +59,7 @@ def vendors_search(db: Session, j: Job) -> None:
 
     result = search.find_vendors(db, shop, product, progress=progress)
     requests = quotes.ensure_requests(db, shop, product, result.vendors, qty)
-    credits = search.credits_since(db, shop.id, first_event)
+    credits = result.stats.get("credits", 0)
     ms = round((time.perf_counter() - started) * 1000)
     done = {
         "product_id": product.id,

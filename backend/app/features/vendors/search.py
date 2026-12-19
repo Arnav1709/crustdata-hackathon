@@ -1,19 +1,19 @@
-"""Vendor discovery: saved suppliers, then the 30-day cache, then Crustdata.
-
-Crustdata path: company search around the shop → one person search at those companies →
-contact enrich (phone numbers only) per person, concurrently, saving each vendor as it arrives.
-"""
+"""Vendor discovery: saved suppliers, then the 30-day cache, then Crustdata
+(company search → one person search → concurrent phone lookups, saved as they arrive)."""
 
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import event as sa_event
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import categories, crustdata
@@ -122,14 +122,33 @@ def find_vendors(
     """Up to TARGET vendors, best first. Commits; Crustdata runs only without a fresh search."""
     group = category_group(product.category)
     pool = applicable(db, shop, product.category)
-    have = len(with_phone(pool))
-    if have >= TARGET or _searched_recently(db, shop, group):
+    if len(with_phone(pool)) >= TARGET or _searched_recently(db, shop, group):
         return Result(rank(pool)[:TARGET], source="cache")
-    db.commit()
-    result = discover(db, shop, product, group, need=TARGET - have, progress=progress)
+    db.commit()  # never wait for the group lock while holding the SQLite write lock
+    with _group_lock(shop.id, group[0]):
+        db.expire_all()
+        pool = applicable(db, shop, product.category)
+        have = len(with_phone(pool))
+        if have >= TARGET or _searched_recently(db, shop, group):
+            return Result(rank(pool)[:TARGET], source="cache")
+        db.commit()
+        counted = {v.crustdata_company_id for v in with_phone(pool)}
+        result = discover(
+            db, shop, product, group, need=TARGET - have, counted=counted, progress=progress
+        )
     db.expire_all()
     result.vendors = rank(applicable(db, shop, product.category))[:TARGET]
     return result
+
+
+_LOCKS: dict[tuple[int, str], threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _group_lock(shop_id: int, group_key: str) -> threading.Lock:
+    """One search per shop × industry group at a time (single uvicorn worker, §1)."""
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault((shop_id, group_key), threading.Lock())
 
 
 def _cache_key(shop: Shop, group: list[str]) -> str:
@@ -213,6 +232,35 @@ def contact_body(person_id: int) -> dict:
     return {"crustdata_person_ids": [person_id], "fields": ["contact.phone_numbers"]}
 
 
+class Run:
+    """One search's state, shared with the contact-lookup threads."""
+
+    def __init__(self, fixture: dict | None):
+        self.fixture = fixture
+        self.credits = 0.0
+        self.failed = False
+        self._lock = threading.Lock()
+
+    def call(self, path: str, body: dict, shop_id: int):
+        """Fixture, or a real call in its own short session (holds the write lock only to log)."""
+        if self.fixture is not None:
+            return from_fixture(self.fixture, path, body)
+        logged: list[Event] = []
+
+        def keep(sess: Session, _ctx) -> None:
+            logged.extend(o for o in sess.new if isinstance(o, Event))
+
+        with database.session() as s:
+            sa_event.listen(s, "after_flush", keep)
+            data = crustdata.post(path, body, db=s, shop_id=shop_id)
+            s.commit()
+        spent = sum(float(e.payload.get("credits") or 0) for e in logged)
+        with self._lock:
+            self.credits += spent
+            self.failed = self.failed or data is None
+        return data
+
+
 def discover(
     db: Session,
     shop: Shop,
@@ -220,17 +268,16 @@ def discover(
     group: list[str],
     *,
     need: int,
+    counted: set[str | None] = frozenset(),
     progress: Progress | None = None,
 ) -> Result:
     """30 km first; widens to 75 km while fewer than `need` vendors with a phone were found."""
     center = _center(shop)
     if center is None:
         return Result([], source="none", error="no_location")
-    fixture = None
-    if not settings.CRUSTDATA_API_KEY:
-        if not settings.DEMO_MODE:
-            return Result([], source="none", error="no_key")
-        fixture = load_fixture()
+    if not settings.CRUSTDATA_API_KEY and not settings.DEMO_MODE:
+        return Result([], source="none", error="no_key")
+    run = Run(None if settings.CRUSTDATA_API_KEY else load_fixture())
     keywords = (categories.CATEGORIES.get(product.category) or categories.CATEGORIES["other"])[
         "industry_keywords"
     ]
@@ -247,10 +294,10 @@ def discover(
     searched = None
     for radius in RADII_KM:
         body = company_body(keywords, center, radius)
-        data = _call(COMPANY_SEARCH, body, shop.id, fixture)
-        if data is None and fixture is None and settings.DEMO_MODE:
-            fixture = load_fixture()
-            data = _call(COMPANY_SEARCH, body, shop.id, fixture)
+        data = run.call(COMPANY_SEARCH, body, shop.id)
+        if data is None and run.fixture is None and settings.DEMO_MODE:
+            run = Run(load_fixture())
+            data = run.call(COMPANY_SEARCH, body, shop.id)
         if data is None:
             break
         searched = radius
@@ -267,10 +314,10 @@ def discover(
             existing = known.get(company["id"])
             if existing is not None and _fresh(existing, fresh_after):
                 existing.categories = sorted(set(existing.categories or []) | set(group))
-                if existing.phone:
+                if existing.phone and company["id"] not in counted:
                     got.add(company["id"])
             elif company["wa_phone"]:
-                _save(db, shop, product, company, group, radius, fixture, company["wa_phone"])
+                _save(db, shop, product, company, group, radius, run, company["wa_phone"])
                 got.add(company["id"])
             else:
                 lookup.append(company)
@@ -280,30 +327,33 @@ def discover(
         tried: set[str] = set()
         if lookup and len(got) < need and budget > 0:
             ids = [int(c["id"]) for c in lookup]
-            people = _call(PERSON_SEARCH, person_body(ids), shop.id, fixture)
+            people = run.call(PERSON_SEARCH, person_body(ids), shop.id)
             if people is not None:
                 by_company = parse_people(people)
                 tried = {c["id"] for c in lookup if c["id"] not in by_company}
                 queue = contact_queue(lookup, by_company)
                 stats["contact_calls"] += _enrich(
-                    db, shop, product, queue, group, radius, fixture, got, need, budget, tried
+                    db, shop, product, queue, group, radius, run, got, need, budget, tried
                 )
-        # Cached as phoneless only when really looked up; skipped ones stay unknown.
+        # Cached as phoneless only when really looked up; skipped or failed ones stay unknown.
         for company in lookup:
             if company["id"] in tried and company["id"] not in got:
-                _save(db, shop, product, company, group, radius, fixture, None)
+                _save(db, shop, product, company, group, radius, run, None)
         db.commit()
         if len(got) >= need:
             break
+    stats["credits"] = round(run.credits, 2)
     if searched is None:
-        return Result([], source="none", error="failed")
-    _mark_searched(db, shop, group, searched, len(got))
+        return Result([], source="none", error="failed", stats=stats)
+    # Only a complete, paid search is remembered: failures retry, fixture runs cost nothing.
+    if run.fixture is None and not run.failed:
+        _mark_searched(db, shop, group, searched, len(got))
     db.commit()
-    source = "demo" if fixture is not None else "crustdata"
+    source = "demo" if run.fixture is not None else "crustdata"
     return Result([], source=source, radius_km=searched, stats=stats)
 
 
-def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget, tried) -> int:
+def _enrich(db, shop, product, queue, group, radius, run, got, need, budget, tried) -> int:
     """Contact lookups, POOL at a time; each vendor is saved and announced as its phone arrives."""
     calls = 0
     items = iter(queue)
@@ -318,8 +368,7 @@ def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget,
                     continue
                 calls += 1
                 body = contact_body(person["id"])
-                fut = ex.submit(_call, CONTACT_ENRICH, body, shop.id, fixture)
-                pending[fut] = (company, person)
+                pending[ex.submit(run.call, CONTACT_ENRICH, body, shop.id)] = (company, person)
                 return
 
         for _ in range(min(need - len(got), POOL, budget)):
@@ -328,26 +377,35 @@ def _enrich(db, shop, product, queue, group, radius, fixture, got, need, budget,
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
                 company, person = pending.pop(fut)
-                tried.add(company["id"])
-                phone = parse_phone(fut.result())
+                data = fut.result()
+                if data is not None:
+                    tried.add(company["id"])
+                phone = parse_phone(data)
                 if phone and company["id"] not in got:
                     got.add(company["id"])
-                    _save(db, shop, product, company, group, radius, fixture, phone, person)
+                    _save(db, shop, product, company, group, radius, run, phone, person)
                     db.commit()
                 if len(got) + len(pending) < need and calls < budget:
                     submit_next()
     return calls
 
 
-def _save(db, shop, product, company, group, radius, fixture, phone, person=None) -> Vendor:
-    vendor = db.scalar(
-        select(Vendor).where(
-            Vendor.shop_id == shop.id, Vendor.crustdata_company_id == company["id"]
+def _save(db, shop, product, company, group, radius, run, phone, person=None) -> Vendor:
+    def existing() -> Vendor | None:
+        return db.scalar(
+            select(Vendor).where(
+                Vendor.shop_id == shop.id, Vendor.crustdata_company_id == company["id"]
+            )
         )
-    )
+
+    vendor = existing()
     if vendor is None:
         vendor = Vendor(shop_id=shop.id, crustdata_company_id=company["id"], name=company["name"])
-        db.add(vendor)
+        try:
+            with db.begin_nested():
+                db.add(vendor)
+        except IntegrityError:  # another search saved it first
+            vendor = existing()
     vendor.name = company["name"]
     vendor.city = company["city"]
     vendor.address = company["address"]
@@ -356,7 +414,7 @@ def _save(db, shop, product, company, group, radius, fixture, phone, person=None
     if person:
         vendor.contact_name, vendor.contact_title = person["name"], person["title"]
     vendor.categories = sorted(set(vendor.categories or []) | set(group))
-    vendor.source = "demo" if fixture is not None else "crustdata"
+    vendor.source = "demo" if run.fixture is not None else "crustdata"
     vendor.fetched_at = utcnow()
     vendor.meta = {
         **(vendor.meta or {}),
@@ -381,16 +439,6 @@ def _save(db, shop, product, company, group, radius, fixture, phone, person=None
     return vendor
 
 
-def _call(path: str, body: dict, shop_id: int, fixture: dict | None):
-    """Own short session per call: safe from worker threads, holds the write lock only to log."""
-    if fixture is not None:
-        return from_fixture(fixture, path, body)
-    with database.session() as s:
-        data = crustdata.post(path, body, db=s, shop_id=shop_id)
-        s.commit()
-    return data
-
-
 def load_fixture() -> dict:
     return json.loads(FIXTURE.read_text(encoding="utf-8"))
 
@@ -407,15 +455,6 @@ def _person_id(row: dict) -> int | None:
     for match in row.get("matches") or []:
         return (match.get("person_data") or {}).get("crustdata_person_id")
     return None
-
-
-def credits_since(db: Session, shop_id: int, after_event_id: int) -> float:
-    rows = db.scalars(
-        select(Event.payload).where(
-            Event.shop_id == shop_id, Event.type == "crustdata.call", Event.id > after_event_id
-        )
-    )
-    return round(sum(float(p.get("credits") or 0) for p in rows), 2)
 
 
 def parse_companies(data) -> list[dict]:

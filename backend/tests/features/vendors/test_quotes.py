@@ -330,3 +330,15 @@ def test_quotes_api(client, db, shop, offered, paracetamol, crust):
     assert (
         client.post("/api/vendors/search", json={"product_id": 999}, headers=h).status_code == 404
     )
+
+
+def test_stated_total_mismatch_pays_price_times_qty(chat, inbound, db, offered, paracetamol):
+    q = offered[0]
+    quotes.record_reply(db, q, "x", {"price_per_unit": 14, "total": 3000}, paracetamol)
+    db.commit()
+    assert (q.total, quotes.stated_total(q)) == (2800, 3000)
+    approve = out(chat(inbound("callback", action=f"quotes.approve:{q.id}")))[0]
+    assert "⚠️" in approve["text"] and "₹3,000.00" in approve["text"]
+    other = offered[1]
+    quotes.record_reply(db, other, "x", {"price_per_unit": 14, "total": 2800}, paracetamol)
+    assert quotes.stated_total(other) is None
