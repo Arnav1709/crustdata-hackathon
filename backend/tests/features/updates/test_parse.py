@@ -96,3 +96,37 @@ def test_clean_validates_llm_output():
         "type": "runs_out",
         "product_text": None,
     }
+
+
+@pytest.mark.parametrize(
+    "text, intent, name",
+    [
+        ("महेश का ऑर्डर आज आने वाला था लेकिन नहीं आया, उसे मैसेज कर दो", "vendor_followup", "mahesh"),
+        ("Mahesh ko yaad dilao", "vendor_followup", "mahesh"),
+        ("order abhi tak nahi aaya", "vendor_followup", None),
+        ("Mahesh ka order kab aayega", "vendor_followup", "mahesh"),
+        ("The order from Mahesh has not come yet", "vendor_followup", "mahesh"),
+        ("महेश का माल आ गया", "order_received", "mahesh"),
+        ("Mahesh ka order aa gaya", "order_received", "mahesh"),
+        ("Gupta ji ka saman mil gaya", "order_received", "gupta"),
+        ("Got the delivery from Mahesh", "order_received", "mahesh"),
+    ],
+)
+def test_rule_order_intents(text, intent, name):
+    parsed = rule_parse(text)
+    assert (parsed["intent"], parsed["vendor_name"], parsed["items"]) == (intent, name, [])
+
+
+@pytest.mark.parametrize("text", ["ORS 20 aaya", "Mahesh ka 20 PCM aaya", "kya reorder karna hai"])
+def test_quantities_or_questions_are_not_order_commands(text):
+    assert (rule_parse(text) or {}).get("intent") not in ("vendor_followup", "order_received")
+
+
+def test_clean_order_intents():
+    assert clean({"intent": "order_received", "vendor_name": " महेश ", "items": [1]}) == {
+        "intent": "order_received",
+        "items": [],
+        "question": None,
+        "vendor_name": "महेश",
+    }
+    assert clean({"intent": "vendor_followup", "vendor_name": 5})["vendor_name"] is None
