@@ -98,15 +98,17 @@ def _gemini(parts: list[dict], timeout: float) -> Any | None:
     return None
 
 
+GEMINI_FALLBACK_TIMEOUT = 8.0  # Gemini text takes ~3.3 s, too slow for Groq's budget
+
+
 def chat_json(system: str, user: str, *, timeout: float = 3.0) -> Any | None:
-    """JSON-object completion: Groq first, Gemini as fallback."""
+    """JSON-object completion: Groq first (timeout), Gemini as fallback (its own longer timeout)."""
     result = None
     if settings.GROQ_API_KEY:
         result = _groq_chat(system, user, timeout)
     if result is None and settings.GEMINI_API_KEY:
-        result = _gemini(
-            [{"type": "text", "text": f"{system}\n\nReply only with JSON.\n\n{user}"}], timeout
-        )
+        prompt = f"{system}\n\nReply only with JSON.\n\n{user}"
+        result = _gemini([{"type": "text", "text": prompt}], max(timeout, GEMINI_FALLBACK_TIMEOUT))
     return result
 
 

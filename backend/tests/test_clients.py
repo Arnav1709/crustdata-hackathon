@@ -147,3 +147,10 @@ def test_httpx_request_urls_not_logged():
 
     configure_logging()
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_gemini_fallback_gets_its_own_longer_timeout(keys, respx_mock):
+    respx_mock.post(GROQ_CHAT).mock(return_value=httpx.Response(500))
+    gemini = respx_mock.post(llm.GEMINI_URL).mock(return_value=gemini_reply('{"a": 1}'))
+    assert llm.chat_json("s", "u", timeout=2.5) == {"a": 1}
+    assert gemini.calls[0].request.extensions["timeout"]["read"] == llm.GEMINI_FALLBACK_TIMEOUT

@@ -59,7 +59,10 @@ bus = Bus()
 
 
 def emit(db: Session, shop_id: int | None, type: str, payload: dict) -> Event:
-    """Insert + flush; broadcast to the bus after commit, dropped on rollback."""
+    """Insert + flush; broadcast after commit, dropped on rollback.
+
+    Do not emit inside begin_nested(): a savepoint rollback does not drop the broadcast.
+    """
     ev = Event(shop_id=shop_id, type=type, payload=payload)
     db.add(ev)
     db.flush()

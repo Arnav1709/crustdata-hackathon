@@ -2,6 +2,7 @@
 
 import logging
 import time
+from typing import Any
 
 import httpx
 from sqlalchemy.orm import Session
@@ -20,8 +21,11 @@ def post(
     db: Session | None = None,
     shop_id: int | None = None,
     timeout: float = 15.0,
-) -> dict | None:
-    """One retry on 5xx/timeout, none on 4xx. With db, emits crustdata.call per attempt."""
+) -> Any | None:
+    """Parsed JSON (dict or list) or None. One retry on 5xx/timeout, none on 4xx.
+
+    With db, emits crustdata.call per attempt.
+    """
     if not settings.CRUSTDATA_API_KEY:
         return None
     headers = {

@@ -163,3 +163,35 @@ def test_jobs_api(client, db, shop):
     assert created["payload"] == {"a": 1}
     listed = client.get("/api/jobs").json()
     assert [j["id"] for j in listed] == [created["id"]]
+
+
+def test_job_error_redacts_tokens(db, shop, run_jobs, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "gsk_supersecret")
+
+    @jobs.job("t.leaky")
+    def leaky(db_, job):
+        raise RuntimeError(
+            "GET https://api.telegram.org/bot123456:AAH-x_y/getFile key gsk_supersecret"
+        )
+
+    j = jobs.enqueue(db, shop.id, "t.leaky")
+    db.commit()
+    run_jobs()
+    db.refresh(j)
+    assert "bot<redacted>/getFile" in j.error and "<redacted>" in j.error
+    assert "AAH" not in j.error and "gsk_supersecret" not in j.error
+
+
+def test_run_skips_deleted_job(db, shop):
+    j = jobs.enqueue(db, shop.id, "t.gone")
+    db.commit()
+    db.delete(shop)
+    db.commit()
+    jobs._run(j.id)  # no exception
+
+
+def test_job_types_endpoint(client):
+    jobs.job("t.listed")(lambda d, j: None)
+    assert "t.listed" in client.get("/api/jobs/types").json()

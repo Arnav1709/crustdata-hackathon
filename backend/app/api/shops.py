@@ -34,12 +34,12 @@ class ShopIn(BaseModel):
 
 class ShopPatch(BaseModel):
     name: str | None = None
-    shop_type: Literal["pharmacy", "kirana", "general"] | None = None
+    shop_type: Literal["pharmacy", "kirana", "general", ""] | None = None
     phone: str | None = None
     city: str | None = None
     lat: float | None = None
     lng: float | None = None
-    language: Literal["hi", "en"] | None = None
+    language: Literal["hi", "en", ""] | None = None
 
 
 def shop_out(shop: Shop) -> ShopOut:
@@ -72,6 +72,10 @@ def get_shop(shop: Shop = Depends(current_shop)):
 @router.patch("/shop", response_model=ShopOut)
 def patch_shop(body: ShopPatch, shop: Shop = Depends(current_shop), db: Session = Depends(get_db)):
     fields = body.model_dump(exclude_unset=True)
+    fields = {k: (v.strip() or None) if isinstance(v, str) else v for k, v in fields.items()}
+    for name in ("language", "shop_type"):  # blank means unchanged for these
+        if name in fields and fields[name] is None:
+            del fields[name]
     for name, value in fields.items():
         setattr(shop, name, value)
     try:

@@ -130,3 +130,21 @@ def test_products_with_expiry_rollup(client, db, shop, make_product):
     assert ors["expiring_30d_qty"] == 10
     assert ors["days_to_stockout"] is None and ors["lead_time_days"] == 3
     assert rows[0]["nearest_expiry"] is None and rows[0]["expiring_30d_qty"] == 0
+
+
+def test_patch_blank_strings(client, db, shop):
+    other = client.post("/api/shops", json={"name": "Two"}).json()
+    headers = {"X-Shop-Id": str(other["id"])}
+    resp = client.patch(
+        "/api/shop",
+        json={"phone": "", "city": " ", "language": "", "shop_type": ""},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["phone"], body["city"], body["language"], body["shop_type"]) == (
+        None,
+        None,
+        "hi",
+        None,
+    )

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -19,10 +20,25 @@ log = logging.getLogger(__name__)
 JobFn = Callable[[Session, Job], None]
 _REGISTRY: dict[str, JobFn] = {}
 POLL_S = 0.5
+_BOT_TOKEN = re.compile(r"bot\d+:[\w-]+")
+SECRET_SETTINGS = [
+    "TELEGRAM_BOT_TOKEN",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+    "SARVAM_API_KEY",
+    "CRUSTDATA_API_KEY",
+    "WHATSAPP_TOKEN",
+    "WHATSAPP_APP_SECRET",
+    "WHATSAPP_VERIFY_TOKEN",
+]
 
 
 def job(job_type: str) -> Callable[[JobFn], JobFn]:
-    """Register fn(db, job); raising marks the attempt failed and schedules a retry."""
+    """Register fn(db, job); raising marks the attempt failed and schedules a retry.
+
+    db holds the SQLite write lock from its first statement: call db.commit() before any
+    llm.*, crustdata.post or other HTTP call (loaded rows stay usable after commit).
+    """
 
     def register(fn: JobFn) -> JobFn:
         if job_type in _REGISTRY:
@@ -35,6 +51,10 @@ def job(job_type: str) -> Callable[[JobFn], JobFn]:
 
 def is_registered(job_type: str) -> bool:
     return job_type in _REGISTRY
+
+
+def registered_types() -> list[str]:
+    return sorted(_REGISTRY)
 
 
 def enqueue(
@@ -103,9 +123,20 @@ def _claim(limit: int, *, due_only: bool) -> list[int]:
     return claimed
 
 
+def _redact(text: str) -> str:
+    text = _BOT_TOKEN.sub("bot<redacted>", text)
+    for name in SECRET_SETTINGS:
+        secret = getattr(settings, name, "")
+        if secret and len(secret) >= 6:
+            text = text.replace(secret, "<redacted>")
+    return text
+
+
 def _run(job_id: int) -> None:
     with write_session() as db:
         j = db.get(Job, job_id)
+        if j is None:  # deleted with its shop while queued
+            return
         fn = _REGISTRY.get(j.job_type)
         if fn is None:
             j.status, j.error, j.finished_at = "failed", f"unknown job type {j.job_type}", utcnow()
@@ -113,6 +144,7 @@ def _run(job_id: int) -> None:
             db.commit()
             log.warning("job %s failed: unknown type %s", job_id, j.job_type)
             return
+        db.commit()  # start fn without the write lock
         try:
             fn(db, j)
             j.status, j.finished_at, j.error = "done", utcnow(), None
@@ -121,9 +153,12 @@ def _run(job_id: int) -> None:
             return
         except Exception as exc:
             db.rollback()
-            error = f"{type(exc).__name__}: {exc}"[:2000]
-            log.exception("job %s (%s) failed", job_id, j.job_type)
+            error = _redact(f"{type(exc).__name__}: {exc}")[:2000]
+            log.warning("job %s (%s) failed: %s", job_id, j.job_type, error)
+            log.debug("job %s traceback", job_id, exc_info=True)  # may contain secrets
         j = db.get(Job, job_id)
+        if j is None:
+            return
         j.attempts += 1
         j.error = error
         if j.attempts >= j.max_attempts:

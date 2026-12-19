@@ -7,13 +7,19 @@ from sqlalchemy import select
 
 from app.agent import outbox, registry
 from app.agent.types import Ctx, Inbound, NotFound, Reply
-from app.db import write_session
-from app.events import emit
-from app.models import Shop
+from app.db import utcnow, write_session
+from app.events import bus, emit
+from app.models import Shop, iso
 
 log = logging.getLogger(__name__)
 
 _DEFERRED_LOG = {"voice", "audio"}  # logged after dispatch so the payload carries the transcript
+
+
+APOLOGY = (
+    "Sorry, something went wrong. Please try again.",
+    "माफ़ कीजिए, कुछ गड़बड़ हो गई। कृपया फिर से कोशिश करें।",
+)
 
 
 def handle(inbound: Inbound) -> list[dict]:
@@ -21,6 +27,36 @@ def handle(inbound: Inbound) -> list[dict]:
 
     Returns the persisted chat.message event dicts (inbound first, then replies).
     """
+    try:
+        return _handle(inbound)
+    except Exception:
+        log.exception("chat handling failed (%s, %s)", inbound.channel, inbound.kind)
+        return [_unpersisted_apology(inbound)]
+
+
+def _unpersisted_apology(inbound: Inbound) -> dict:
+    """Reply when the database itself failed (e.g. lock timeout); id is None, nothing is stored."""
+    payload = {
+        "direction": "out",
+        "channel": inbound.channel,
+        "kind": "text",
+        "text": f"{APOLOGY[1]}\n{APOLOGY[0]}",
+        "buttons": [],
+    }
+    if inbound.chat_id:
+        payload["chat_id"] = inbound.chat_id
+    event = {
+        "id": None,
+        "type": "chat.message",
+        "shop_id": inbound.shop_id,
+        "payload": payload,
+        "created_at": iso(utcnow()),
+    }
+    bus.publish(event)
+    return event
+
+
+def _handle(inbound: Inbound) -> list[dict]:
     with write_session() as db:
         shop = _resolve_shop(db, inbound)
         logged = []
@@ -37,14 +73,7 @@ def handle(inbound: Inbound) -> list[dict]:
         except Exception:
             log.exception("handler failed for shop %s (%s)", shop.id, inbound.kind)
             db.rollback()
-            replies = [
-                Reply(
-                    ctx.t(
-                        "Sorry, something went wrong. Please try again.",
-                        "माफ़ कीजिए, कुछ गड़बड़ हो गई। कृपया फिर से कोशिश करें।",
-                    )
-                )
-            ]
+            replies = [Reply(ctx.t(*APOLOGY))]
         if inbound.kind in _DEFERRED_LOG:
             logged.append(_log_inbound(db, shop, inbound))
         latency_ms = round((time.perf_counter() - inbound.started) * 1000)

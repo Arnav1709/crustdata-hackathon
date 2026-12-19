@@ -24,7 +24,11 @@ _EXPECTS: dict[str, ExpectFn] = {}
 
 
 def handler(*, name: str, kinds: set[str], priority: int) -> Callable[[HandlerFn], HandlerFn]:
-    """fn(ctx) -> replies, or None to let the next handler try."""
+    """fn(ctx) -> replies, or None to let the next handler try.
+
+    ctx.db holds the SQLite write lock from its first statement: call ctx.db.commit() before
+    any llm.*, crustdata.post or other HTTP call. The same rule applies to actions and expects.
+    """
 
     def register(fn: HandlerFn) -> HandlerFn:
         if any(h.name == name for h in _HANDLERS):

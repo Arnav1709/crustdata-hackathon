@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from fastapi import Depends, Header, HTTPException, Query
+from fastapi import Depends, Header, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -8,8 +8,11 @@ from app import db as database
 from app.models import Shop
 
 
-def get_db() -> Iterator[Session]:
-    with database.session() as db:
+def get_db(request: Request) -> Iterator[Session]:
+    """GET: deferred read session. Other methods: write session (BEGIN IMMEDIATE), because a
+    deferred read upgraded to a write fails at once if another writer committed meanwhile."""
+    make = database.session if request.method in ("GET", "HEAD") else database.write_session
+    with make() as db:
         yield db
 
 
@@ -29,5 +32,7 @@ def current_shop(
     x_shop_id: int | None = Header(None),
     shop_id: int | None = Query(None),
 ) -> Shop:
-    """X-Shop-Id header or ?shop_id=."""
-    return resolve_shop(db, x_shop_id or shop_id)
+    """X-Shop-Id header or ?shop_id=. Commits so the route holds no lock or snapshot meanwhile."""
+    shop = resolve_shop(db, x_shop_id or shop_id)
+    db.commit()
+    return shop

@@ -31,6 +31,12 @@ def list_jobs(
     return [j.to_dict() for j in rows]
 
 
+@router.get("/types")
+def list_job_types() -> list[str]:
+    """Registered job types, so the dashboard can hide buttons for features not installed."""
+    return jobs.registered_types()
+
+
 @router.post("")
 def create_job(
     body: JobIn, shop: Shop = Depends(current_shop), db: Session = Depends(get_db)

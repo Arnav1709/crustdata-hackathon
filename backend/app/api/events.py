@@ -50,7 +50,8 @@ def _replay(shop_id: int, after_id: int) -> list[dict]:
 
 
 def sse(event: dict) -> str:
-    return f"id: {event['id']}\ndata: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
+    data = f"data: {json.dumps(event, default=str, ensure_ascii=False)}\n\n"
+    return data if event["id"] is None else f"id: {event['id']}\n{data}"
 
 
 async def stream_events(request: Request, shop_id: int, last_event_id: int | None):
@@ -68,7 +69,7 @@ async def stream_events(request: Request, shop_id: int, last_event_id: int | Non
             except TimeoutError:
                 yield ": ping\n\n"
                 continue
-            if event["id"] > replayed:
+            if event["id"] is None or event["id"] > replayed:
                 yield sse(event)
     finally:
         bus.unsubscribe(queue)
