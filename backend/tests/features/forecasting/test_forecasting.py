@@ -181,6 +181,7 @@ def test_api_shapes(client, db, shop, paracetamol, make_product, make_sales):
     summary = {r["name"]: r for r in client.get("/api/forecasts/summary").json()}
     assert summary["ORS sachets"]["model"] in ("seasonal_naive", "holt_winters")
     assert set(summary["Paracetamol 500mg"]["next7"]) == {"likely", "low", "high"}
+    assert summary["ORS sachets"]["backtest_volume"] > 14 * 5
 
     detail = client.get(f"/api/forecasts/{ors.id}").json()
     assert detail["product"]["name"] == "ORS sachets"

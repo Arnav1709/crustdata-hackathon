@@ -36,12 +36,17 @@ export function I18nProvider({ children }) {
     setLangState(next)
   }, [])
 
+  // The shop's language applies until someone taps EN/हि on this device.
+  const followShop = useCallback((next) => {
+    if (!localStorage.getItem(LANG_KEY) && (next === 'hi' || next === 'en')) setLangState(next)
+  }, [])
+
   const t = useCallback(
     (key, vars) => interpolate(lookup(lang, key) ?? lookup('en', key) ?? key, vars),
     [lang],
   )
 
-  const value = useMemo(() => ({ t, lang, setLang }), [t, lang, setLang])
+  const value = useMemo(() => ({ t, lang, setLang, followShop }), [t, lang, setLang, followShop])
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }
 

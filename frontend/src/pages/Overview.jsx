@@ -51,7 +51,7 @@ export default function Overview() {
           hint={none ? null : t('overview.kpi.expiringHint', { qty: formatQty(d.expiring_30d.qty, null, lang), value: formatINR(d.expiring_30d.value, lang) })}
         />
       </div>
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <LowStockCard items={d?.low_stock} loading={q.loading} />
         <AccuracyCard data={d} loading={q.loading} />
         <SignalsToday />

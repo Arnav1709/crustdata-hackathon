@@ -10,6 +10,8 @@ export const test = base.extend({
     const errors = []
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
     page.on('pageerror', (e) => errors.push(e.message))
+    // The suites read the English UI; the demo shop's own language is Hindi.
+    await page.addInitScript(() => localStorage.getItem('ss.lang') || localStorage.setItem('ss.lang', 'en'))
     await run(page)
     expect(errors, 'console errors').toEqual([])
   },

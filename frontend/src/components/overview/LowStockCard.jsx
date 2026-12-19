@@ -36,7 +36,7 @@ export default function LowStockCard({ items, loading, className }) {
         <ul className="divide-y divide-ink/10">
           {items.map((p) => (
             <li key={p.product_id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-full sm:basis-0">
                 <p className="truncate text-sm font-semibold">{p.name}</p>
                 <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
                   <span className="tabular-nums">{t('overview.low.left', { qty: formatQty(p.stock_qty, p.unit, lang) })}</span>
