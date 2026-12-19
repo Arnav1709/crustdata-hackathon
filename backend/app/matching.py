@@ -182,8 +182,12 @@ def match_product(db: Session, shop_id: int, text: str, *, threshold: int = 88) 
         best[pid] = max(best.get(pid, 0), score)
     ranked = sorted(best.items(), key=lambda kv: -kv[1])[:3]
     candidates = [(by_id[pid], round(score, 1)) for pid, score in ranked]
-    if candidates and candidates[0][1] >= threshold:
-        return Match(candidates[0][0], candidates[0][1], "fuzzy", candidates)
+    nums = re.findall(r"\d+", norm)
+    for pid, score in ranked:
+        other = re.findall(r"\d+", names[pid])
+        # Fuzzy rates "Paracetamol 650" vs "Paracetamol 500mg" at 93; never merge strengths.
+        if score >= threshold and not (nums and other and nums != other):
+            return Match(by_id[pid], round(score, 1), "fuzzy", candidates)
     return Match(None, candidates[0][1] if candidates else 0, "none", candidates)
 
 

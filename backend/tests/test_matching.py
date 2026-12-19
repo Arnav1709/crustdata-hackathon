@@ -43,6 +43,14 @@ def test_match_fuzzy_above_threshold(db, shop, make_product):
     assert m.method == "fuzzy" and m.product.id == product.id and m.score >= 88
 
 
+def test_fuzzy_never_merges_different_strengths(db, shop, make_product):
+    p500 = make_product(name="Paracetamol 500mg")
+    m = match_product(db, shop.id, "Paracetamol 650")
+    assert m.product is None and m.method == "none" and m.candidates[0][0].id == p500.id
+    p650 = make_product(name="Paracetamol 650mg")
+    assert match_product(db, shop.id, "paracetamol 650 tab").product.id == p650.id
+
+
 def test_unknown_stays_unmatched_with_candidates(db, shop, make_product):
     make_product(name="Paracetamol 500mg")
     make_product(name="ORS sachets")
