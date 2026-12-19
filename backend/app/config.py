@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     DEMO_MODE: bool = False
     DEMO_LINK_CODE: str = ""  # `/start demo-<code>` moves the demo shop to another Telegram chat
+    DEMO_UPI_VPA: str = "9798464041@upi"  # payee of every demo pay page
+    DEMO_VENDOR_PHONE: str = ""  # real WhatsApp number for demo vendor Mahesh Traders; empty = fake
     TIMEZONE: str = "Asia/Kolkata"
     SIGNALS_HOUR: int = 6
     MORNING_SUMMARY_HOUR: int = 8

@@ -900,6 +900,10 @@ def confirm(
     replies = [Reply(_result_text(shop, upload, result, auto))]
     if text := _advance_onboarding(db, shop, kind):
         replies.append(Reply(text))
+    elif kind == "daily_sales":
+        # End-of-day sales turn alerts on; alerts.check then sends one shortage summary.
+        due = {"shortage_due": upload.id} if product_ids else {}
+        shop.meta = {**(shop.meta or {}), "alerts_enabled": True, **due}
     return replies
 
 

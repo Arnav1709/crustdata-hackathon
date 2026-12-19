@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.agent import outbox
 from app.agent.types import Button, Reply
 from app.events import emit
-from app.features.vendors import quotes, search
+from app.features.vendors import catalog, orders, quotes, search, shortage
 from app.features.vendors.quotes import tr
 from app.jobs import enqueue, job
 from app.models import Job, Product, Shop
@@ -83,6 +83,32 @@ def vendors_search(db: Session, j: Job) -> None:
         ms,
         credits,
     )
+
+
+@job("vendors.shortage")
+def vendors_shortage(db: Session, j: Job) -> None:
+    """Queued by alerts.check after an end-of-day sales upload."""
+    shop = db.get(Shop, j.shop_id)
+    if shop is None:
+        return
+    result = shortage.reply(db, shop)
+    if result is None:
+        return
+    reply, product_ids = result
+    outbox.deliver(db, shop, [reply], channel=j.payload.get("channel"))
+    payload = {"kind": "stockout", "text": reply.text, "product_ids": product_ids}
+    emit(db, shop.id, "alert.raised", payload)
+
+
+@job("vendors.seed_demo")
+def vendors_seed_demo(db: Session, j: Job) -> None:
+    """Queued by the demo preload: catalog vendors and Mahesh's order due today."""
+    shop = db.get(Shop, j.shop_id)
+    if shop is None:
+        return
+    catalog.seed(db, shop)
+    if j.payload.get("order") and not orders.open_orders(db, shop.id):
+        orders.seed_demo_order(db, shop)
 
 
 def result_reply(shop: Shop, product: Product, result, requests, qty: float) -> Reply:

@@ -55,6 +55,11 @@ def is_urgent(db: Session, product: Product, day: date) -> bool:
     return left is not None and left <= product.lead_time_days + 1
 
 
+def alerts_enabled(shop: Shop) -> bool:
+    """Off from the end of onboarding until the first end-of-day sales upload."""
+    return (shop.meta or {}).get("alerts_enabled") is not False
+
+
 def is_snoozed(product: Product) -> bool:
     return product.alert_snoozed_until is not None and product.alert_snoozed_until > utcnow()
 
@@ -130,14 +135,23 @@ def send(db: Session, shop: Shop, kind: str, reply: Reply, **extra) -> None:
 
 
 def check(db: Session, shop: Shop, product_ids: list[int] | None, day: date) -> int:
-    """Queues one stockout alert per product per day and one expiry alert per batch."""
+    """Queues one stockout alert per product per day and one expiry alert per batch.
+
+    After an end-of-day sales upload (meta shortage_due) one vendors.shortage summary replaces
+    that day's stockout alerts."""
+    if not alerts_enabled(shop):
+        return 0
+    shortage = (shop.meta or {}).get("shortage_due")
+    if shortage is not None:
+        shop.meta = {k: v for k, v in shop.meta.items() if k != "shortage_due"}
+        jobs.enqueue(db, shop.id, "vendors.shortage", key=f"upload-{shortage}", payload={})
     q = select(Product).where(Product.shop_id == shop.id)
     if product_ids is not None:
         q = q.where(Product.id.in_(product_ids))
     products = list(db.scalars(q))
     queued = 0
     for p in products:
-        if not is_snoozed(p) and is_urgent(db, p, day):
+        if shortage is None and not is_snoozed(p) and is_urgent(db, p, day):
             jobs.enqueue(db, shop.id, "alerts.stockout", key=f"{p.id}:{day}", payload={})
             queued += 1
     batches = db.scalars(
@@ -157,7 +171,7 @@ def check(db: Session, shop: Shop, product_ids: list[int] | None, day: date) -> 
 
 def stockout_alert(db: Session, shop: Shop, product: Product, day: date) -> bool:
     """Re-checked at send time: a snooze or a restock since queueing cancels it."""
-    if is_snoozed(product) or not is_urgent(db, product, day):
+    if not alerts_enabled(shop) or is_snoozed(product) or not is_urgent(db, product, day):
         return False
     left = days_left(db, product, day) or 0
     name = html.escape(product.name)
@@ -292,7 +306,7 @@ def morning_summary(db: Session, shop: Shop, day: date) -> Reply:
 
 def send_morning(db: Session, shop: Shop, day: date, *, force: bool = False) -> bool:
     """Once per local date; force (a manual "Simulate 8 am") sends again."""
-    if not force and morning_sent(db, shop, day):
+    if not alerts_enabled(shop) or (not force and morning_sent(db, shop, day)):
         return False
     reply = morning_summary(db, shop, day)
     send(db, shop, "morning", reply, day=day.isoformat())

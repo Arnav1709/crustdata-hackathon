@@ -10,6 +10,7 @@ import Inventory from './pages/Inventory'
 import Landing from './pages/Landing'
 import LiveDemo from './pages/LiveDemo'
 import Overview from './pages/Overview'
+import Pay from './pages/Pay'
 import Reorder from './pages/Reorder'
 import Settings from './pages/Settings'
 import Signals from './pages/Signals'
@@ -25,6 +26,7 @@ export default function App() {
               <BrowserRouter>
                 <Routes>
                   <Route path="welcome" element={<Landing />} />
+                  <Route path="pay/:token" element={<Pay />} />
                   <Route element={<Layout />}>
                     <Route index element={<LiveDemo />} />
                     <Route path="overview" element={<Overview />} />

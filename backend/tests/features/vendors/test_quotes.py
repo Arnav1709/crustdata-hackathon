@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import storage
 from app.db import utcnow
-from app.features.vendors import quotes, replies
+from app.features.vendors import orders, quotes, replies
 from app.models import Product, QuoteRequest, Shop, Vendor
 
 
@@ -186,11 +186,13 @@ def test_approve_confirm_pay_flow(chat, inbound, db, shop, offered, paracetamol,
     bad = out(chat(inbound("text", text="not a vpa")))[0]
     assert "UPI" in bad["text"]
     pay = out(chat(inbound("text", text="shreeganesh@okhdfcbank")))[0]
-    upi = actions(pay)[0]
-    assert upi == (
+    page = actions(pay)[0]  # Telegram rejects upi:// buttons; the pay page opens UPI
+    db.refresh(q)
+    assert page == orders.public_url(f"/pay/{q.meta['pay_token']}")
+    assert orders.pay_view(db, q)["upi_link"] == (
         "upi://pay?pa=shreeganesh@okhdfcbank&pn="
         + quotes.urlquote(vendor.name, safe="@.-_")
-        + f"&am=2900.00&cu=INR&tn=Order%20{q.id}%20Paracetamol%20500mg"
+        + f"&am=2900.00&cu=INR&tn=SS-{q.id}"
     )
     assert actions(pay)[1] == f"quotes.paid:{q.id}"
     chat(inbound("callback", action=f"quotes.paid:{q.id}"))

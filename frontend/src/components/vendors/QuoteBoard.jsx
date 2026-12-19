@@ -34,7 +34,7 @@ function groupByProduct(quotes) {
   return [...groups.values()].sort((a, b) => b.latest - a.latest).map((g) => ({ ...g, quotes: g.quotes.sort(order) }))
 }
 
-function LinkButton({ href, icon: Icon, children, tone = 'bg-jade text-on-fill' }) {
+export function LinkButton({ href, icon: Icon, children, tone = 'bg-jade text-on-fill' }) {
   if (!isSafeHref(href)) return null
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={`press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control border-2 px-3 text-13 font-semibold shadow-hard-sm ${tone}`}>
