@@ -66,7 +66,10 @@ def _transcribe(ctx: Ctx, audio: bytes, filename: str) -> str | None:
 
 def _llm_parse(ctx: Ctx, text: str, catalog: list[str]) -> dict | None:
     timeout = max(0.3, min(parse.LLM_TIMEOUT, _left(ctx) - 0.2))
-    return _within(ctx, 0.1, parse.llm_parse, text, catalog, ctx.shop.shop_type, timeout)
+    parsed = _within(ctx, 0.1, parse.llm_parse, text, catalog, ctx.shop.shop_type, timeout)
+    if parsed:
+        parsed["heard"] = text  # LLM items must be grounded in this before they are written
+    return parsed
 
 
 def _catalog(shop: Shop) -> list[str]:
@@ -81,7 +84,7 @@ def _apply(ctx: Ctx, parsed: dict, source: str) -> list[Reply]:
     elif parsed["intent"] == "question":
         replies = service.answer(ctx, parsed["question"], source)
     else:
-        replies = service.handle_update(ctx, parsed["items"], source)
+        replies = service.handle_update(ctx, parsed["items"], source, parsed.get("heard"))
     ctx.timings["db"] = _ms(started)
     return replies
 
@@ -156,7 +159,11 @@ def which(ctx: Ctx, data: dict) -> list[Reply] | None:
     answer = (ctx.inbound.text or "").strip()
     if answer.lower() in SKIP_WORDS:
         return service.resolve(ctx, data, None)
-    if entry["check"] in ("qty", "again") and _NUMBER.fullmatch(answer) and parse.quantity(answer):
+    if (
+        entry["check"] in ("qty", "again", "heard")
+        and _NUMBER.fullmatch(answer)
+        and parse.quantity(answer)
+    ):
         product = ctx.owned(Product, entry["options"][0][0])
         return service.resolve(ctx, data, product, parse.quantity(answer))
     if entry["check"] == "which" and parse.rule_parse(answer) is None:

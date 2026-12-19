@@ -1,6 +1,6 @@
 import pytest
 
-from app.features.updates.parse import clean, rule_parse
+from app.features.updates.parse import clean, evidenced, quantity_heard, rule_parse
 
 
 def items(text):
@@ -130,3 +130,44 @@ def test_clean_order_intents():
         "vendor_name": "महेश",
     }
     assert clean({"intent": "vendor_followup", "vendor_name": 5})["vendor_name"] is None
+
+
+CATALOG = {
+    "Paracetamol 500mg": ["pcm", "पीसीएम"],
+    "ORS sachets": ["ओआरएस"],
+    "Cetirizine 10mg": ["cetrizine"],
+    "Dolo 650": [],
+    "Pantoprazole 40mg": ["pan 40"],
+    "Digene": [],
+    "Odomos": [],
+    "Volini spray": [],
+}
+
+
+@pytest.mark.parametrize(
+    "heard, expected",
+    [
+        ("B-STRIP O-R-S-I", {"ORS sachets"}),
+        ("आज पेरा सितामूल बारे, O.R.S. 8 और से 35 बिका", {"Paracetamol 500mg", "ORS sachets"}),
+        ("आज PCM बारे, ORA 7 और से 35 बिका.", {"Paracetamol 500mg", "ORS sachets"}),
+        (
+            "आज पीसीएम बारह, ओआरएस आठ, और सेट्रीज़ीन पाँच बिका",
+            {"Paracetamol 500mg", "ORS sachets", "Cetirizine 10mg"},
+        ),
+        ("दो लो के दस पत्ते बिके।", {"Dolo 650"}),
+        ("पेंट चालिस के तीन पत्ते और डाइजीन चार बिका.", {"Digene"}),
+        ("50-Strip-A-Zichromycin, or 30-O-Domose-I.", {"Odomos"}),
+        ("नमस्ते आज मौसम अच्छा है", set()),
+    ],
+)
+def test_evidenced_products(heard, expected):
+    assert {name for name, aliases in CATALOG.items() if evidenced(heard, [name, *aliases])} == (
+        expected
+    )
+
+
+def test_quantity_heard():
+    assert quantity_heard("आज पेरा सितामूल बारे", 12)
+    assert quantity_heard("50-Strip Azithromycin", 50) and quantity_heard("do sau ORS", 200)
+    assert quantity_heard("ORS 2.5 bika", 2.5)
+    assert not quantity_heard("B-STRIP O-R-S-I", 1) and not quantity_heard("से 35", 5)
