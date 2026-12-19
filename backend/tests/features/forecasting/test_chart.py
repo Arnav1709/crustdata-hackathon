@@ -1,6 +1,8 @@
 import asyncio
 import base64
 import time
+from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +48,38 @@ def test_chart_endpoint_returns_png_quickly(client, forecasted):
     print(f"chart.png: {ms:.0f} ms, {len(res.content) // 1024} KB")
     assert res.status_code == 200 and res.headers["content-type"] == "image/png"
     assert res.content.startswith(PNG) and ms < 300
+
+
+@pytest.mark.parametrize(
+    ("language", "hindi", "expected"),
+    [
+        ("hi", True, ["अगले 14 दिन", "2 दिन में खत्म", "25 strip स्टॉक में · बिकता ~10/दिन", "आज"]),
+        ("en", True, ["Next 14 days", "Out in 2 days", "25 strip in stock · sells ~10/day"]),
+        ("hi", False, ["Next 14 days", "Out in 2 days", "Today"]),  # no Raqm: English
+    ],
+)
+def test_chart_labels_follow_shop_language(monkeypatch, language, hindi, expected):
+    monkeypatch.setattr(chart, "HINDI", hindi)
+    drawn = []
+    draw = chart._Canvas.text
+    monkeypatch.setattr(
+        chart._Canvas,
+        "text",
+        lambda c, xy, text, **kw: drawn.append(text) or draw(c, xy, text, **kw),
+    )
+    row = chart.Line(1, "Paracetamol 500mg", "strip", 25, [10.0] * 14, 2)
+    shop = Shop(name="Priya Medical Store", language=language)
+    started = time.perf_counter()
+    png = chart.render(shop, [row], today=date(2026, 12, 19))
+    assert png.startswith(PNG) and (time.perf_counter() - started) * 1000 < 300
+    assert set(expected) <= set(drawn) and "Paracetamol 500mg" in drawn
+
+
+def test_runs_split_devanagari_from_latin():
+    runs = chart._runs("25 strip स्टॉक में · ~10/दिन", 26, False)
+    assert [r for r, _ in runs] == ["25 strip ", "स्टॉक में ", "· ~10/", "दिन"]
+    fonts = [Path(f.path).name for _, f in runs]
+    assert fonts == ["Vera.ttf", "NotoSansDevanagari-Regular.ttf", "Vera.ttf", fonts[1]]
 
 
 def test_chart_without_forecasts_is_still_a_png(client, shop):

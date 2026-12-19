@@ -10,11 +10,12 @@ from app.config import settings
 from app.features.vendors import catalog, orders, quotes
 from app.features.vendors.quotes import money, qty_text, tr
 from app.features.vendors.whatsapp import wa_link
-from app.models import Product, Shop
+from app.models import Product, Shop, Vendor
 
 EXTRA_DAYS = 2  # a little earlier than the stockout alert, like the morning summary
 MAX_ITEMS = 3
 MAX_VENDORS = 3
+LABEL_CHARS = 20  # Telegram cuts half-width buttons at ~22 chars on phones
 
 
 def shortlist(db: Session, shop: Shop) -> list[tuple[Product, float]]:
@@ -26,6 +27,21 @@ def shortlist(db: Session, shop: Shop) -> list[tuple[Product, float]]:
         if p.id not in on_order and left is not None and left <= p.lead_time_days + 1 + EXTRA_DAYS:
             out.append((p, left))
     return sorted(out, key=lambda x: (x[1], x[0].name))
+
+
+def num(i: int, count: int) -> str:
+    """Item number for button rows when the message lists more than one item."""
+    return f"{i}·" if min(count, MAX_ITEMS) > 1 else ""
+
+
+def vendor_label(prefix: str, vendor: Vendor, total: float) -> str:
+    """'💬 1·Balaji ₹2,475': fits a half-width button on a phone."""
+    price = f" ₹{total:,.0f}"
+    room = LABEL_CHARS - len(f"💬 {prefix}{price}")
+    name = catalog.short_name(vendor)
+    if len(name) > room:
+        name = name[: room - 1].rstrip() + "…"
+    return f"💬 {prefix}{name}{price}"
 
 
 def reply(db: Session, shop: Shop) -> tuple[Reply, list[int]] | None:
@@ -55,10 +71,9 @@ def reply(db: Session, shop: Shop) -> tuple[Reply, list[int]] | None:
                 f" = <b>{money(o.total)}</b> · {catalog.lead_text(shop, o.lead_hours)}{late}"
             )
             message = orders.order_text(shop, o.vendor, product, qty, o.price)
-            short = f"{product.name[:18]} · {catalog.short_name(o.vendor)} ₹{o.total:,.0f}"
             row = []
             if link := wa_link(o.vendor.phone, message):
-                row.append(Button(f"💬 {short}"[:60], url=link))
+                row.append(Button(vendor_label(num(i, len(items)), o.vendor, o.total), url=link))
             row.append(
                 Button(
                     tr(shop, "🛒 Order", "🛒 ऑर्डर"),

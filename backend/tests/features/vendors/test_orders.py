@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app import jobs
 from app.config import settings
-from app.features.vendors import catalog, orders, quotes
+from app.features.vendors import catalog, orders, quotes, shortage
 from app.models import Job, Product, QuoteRequest, Shop, Vendor
 
 
@@ -105,6 +105,20 @@ def test_shortage_summary_replaces_stockout_alerts(
     assert "Dolo 650" in unquote(links[0]) and quotes.money(price * qty) in unquote(links[0])
     assert f"orders.buy:{dolo.id}:{mahesh.id}:{qty:g}" in targets(msg)
     assert all(len(t.encode()) <= 64 for t in targets(msg) if not t.startswith("http"))
+    rows = msg["buttons"]
+    assert len(rows) == 3 and all(len(row) == 2 for row in rows)  # one row per vendor
+    assert f"💬 Mahesh ₹{price * qty:,.0f}" in [row[0]["text"] for row in rows]
+    assert {row[1]["text"] for row in rows} == {"🛒 ऑर्डर"}
+    assert all(len(b["text"]) <= 20 for row in rows for b in row)
+
+
+def test_vendor_button_labels_fit_a_phone(make_product):
+    long = Vendor(name="Shree Venkateshwara Pharmaceutical Distributors")
+    for prefix, total in (("", 2475.0), ("3·", 1234567.0)):
+        label = shortage.vendor_label(prefix, long, total)
+        assert len(label) <= 20 and label.startswith(f"💬 {prefix}Shr")
+        assert label.endswith(f" ₹{total:,.0f}")
+    assert shortage.num(1, 1) == "" and shortage.num(2, 5) == "2·"
 
 
 def test_shortage_without_catalog_offers_vendor_search(db, shop, dolo, run_jobs, events_of):
@@ -169,6 +183,8 @@ def test_pay_token_flow(chat, inbound, client, db, shop, demo, dolo, events_of):
     expected = datetime.now(UTC) + timedelta(hours=6)
     assert abs((eta - expected).total_seconds()) < 60
     assert catalog.eta_text(shop, eta) in placed["text"]
+    sent = unquote(targets(placed)[0])
+    assert f"कृपया {catalog.eta_text(shop, eta)} तक डिलीवरी कर दें।" in sent  # same ETA both sides
     assert client.post(f"/api/pay/{other.meta['pay_token']}/confirm").status_code == 409
     statuses = [e["status"] for e in events_of("quote.updated") if e["quote_id"] == order.id]
     assert statuses == ["approved", "ordered", "paid"]
@@ -185,6 +201,16 @@ def test_eta_text_in_shop_language(shop):
     assert catalog.eta_text(shop, tomorrow) == "tomorrow, 9:30 AM"
     later = today + timedelta(days=3)
     assert catalog.eta_text(shop, later) == later.strftime("%a %d %b") + ", 6:00 PM"
+
+
+def test_order_message_carries_the_eta_the_shop_was_told(shop, dolo):
+    tz = ZoneInfo("Asia/Kolkata")
+    tomorrow = (datetime.now(tz) + timedelta(days=1)).replace(hour=9, minute=30, second=0)
+    order = QuoteRequest(quantity=100, price_per_unit=26.0, total=2600.0, delivery_days=3,
+                         meta={"eta": tomorrow.astimezone(UTC).isoformat()})  # fmt: skip
+    assert "कृपया कल सुबह 9:30 बजे तक डिलीवरी कर दें।" in quotes.order_message(shop, order, dolo)
+    shop.language = "en"
+    assert "Please deliver by tomorrow, 9:30 AM." in quotes.order_message(shop, order, dolo)
 
 
 def test_received_action_adds_stock(chat, inbound, client, db, shop, demo, dolo, run_jobs):
