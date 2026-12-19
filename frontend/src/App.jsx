@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './components/layout/Layout'
 import { ToastProvider } from './components/ui/Toast'
 import { EventStreamProvider } from './hooks/useEventStream'
@@ -28,7 +28,8 @@ export default function App() {
                   <Route path="welcome" element={<Landing />} />
                   <Route path="pay/:token" element={<Pay />} />
                   <Route element={<Layout />}>
-                    <Route index element={<LiveDemo />} />
+                    <Route index element={<Navigate to="/overview" replace />} />
+                    <Route path="live" element={<LiveDemo />} />
                     <Route path="overview" element={<Overview />} />
                     <Route path="inventory" element={<Inventory />} />
                     <Route path="forecasts" element={<Forecasts />} />
@@ -36,7 +37,7 @@ export default function App() {
                     <Route path="vendors" element={<Vendors />} />
                     <Route path="signals" element={<Signals />} />
                     <Route path="settings" element={<Settings />} />
-                    <Route path="*" element={<LiveDemo />} />
+                    <Route path="*" element={<Navigate to="/overview" replace />} />
                   </Route>
                 </Routes>
               </BrowserRouter>

@@ -1,6 +1,6 @@
 import { API, expect, shot, test } from './fixtures'
 
-const ROUTES = ['/', '/overview', '/inventory', '/forecasts', '/reorder', '/vendors', '/signals', '/settings']
+const ROUTES = ['/live', '/overview', '/inventory', '/forecasts', '/reorder', '/vendors', '/signals', '/settings']
 
 for (const [lang, theme] of [
   ['en', 'light'],
@@ -15,7 +15,7 @@ for (const [lang, theme] of [
       await page.goto(route)
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
       await page.waitForTimeout(600) // let live queries settle before the screenshot
-      const name = route === '/' ? 'live' : route.slice(1)
+      const name = route.slice(1)
       await shot(page, `pages-${lang}-${theme}-${name}`)
     }
   })

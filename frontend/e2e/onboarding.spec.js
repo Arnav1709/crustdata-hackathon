@@ -1,7 +1,7 @@
 import { bubble, chatOf, expect, say, sendDemoFile, shot, test } from './fixtures'
 
 test('blank shop onboards in the web chat: stock PDF, sales XLSX, done', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/live')
   await expect(page.getByTestId('live-dot')).toHaveAttribute('data-connected', 'true')
   await page.getByRole('button', { name: 'New blank shop' }).click()
   await expect(chatOf(page).getByText('Say namaste')).toBeVisible()

@@ -7,7 +7,7 @@ const meter = (page, name) => page.getByRole('meter', { name: `Stock of ${name}`
 const qty = async (page, name) => Number(await meter(page, name).getAttribute('aria-valuenow'))
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/live')
   await expect(page.getByTestId('live-dot')).toHaveAttribute('data-connected', 'true')
   await expect(meter(page, 'Paracetamol 500mg')).toBeVisible()
 })
@@ -82,7 +82,7 @@ test('order → pay page → "I\'ve paid" → order placed with ETA and WhatsApp
   await page.getByRole('button', { name: /मैंने भुगतान कर दिया|I.ve paid/ }).click()
   await expect(page.getByText(/भुगतान हो गया|Paid ✓/).first()).toBeVisible()
   await shot(page, '11-paid')
-  await page.goto('/')
+  await page.goto('/live')
   const placed = bubble(page, 'का भुगतान हो गया')
   await expect(placed).toBeVisible({ timeout: 10_000 })
   await expect(placed.getByRole('link', { name: /WhatsApp|ऑर्डर भेजें/ }).first()).toHaveAttribute('href', /^https:\/\/wa\.me\//)
