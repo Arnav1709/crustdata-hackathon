@@ -1,1 +1,1 @@
-from app.features.forecasting import jobs, router  # noqa: F401
+from app.features.forecasting import first_forecast, jobs, router  # noqa: F401

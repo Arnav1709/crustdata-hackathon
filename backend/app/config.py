@@ -39,6 +39,7 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:8080"]
     PUBLIC_DASHBOARD_URL: str = "http://localhost:5173"
+    PUBLIC_BASE_URL: str = "http://localhost:5173"  # every website/pay link the bot sends
     MAX_UPLOAD_MB: int = 20
 
     @property

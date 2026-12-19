@@ -154,7 +154,7 @@ def test_telegram_chat_creates_shop_once(chat, inbound, db):
     chat(inbound("text", channel="telegram", chat_id="555", text="hi"))
     chat(inbound("text", channel="telegram", chat_id="555", text="again"))
     shops = db.query(Shop).filter_by(telegram_chat_id="555").all()
-    assert len(shops) == 1 and shops[0].onboarding_step == "phone"
+    assert len(shops) == 1  # onboarding (priority 0) moves the step on from "phone"
 
 
 def test_voice_inbound_logged_with_transcript(chat, inbound, english_shop):

@@ -7,6 +7,7 @@ import { ThemeProvider } from './hooks/useTheme'
 import { I18nProvider } from './i18n'
 import Forecasts from './pages/Forecasts'
 import Inventory from './pages/Inventory'
+import Landing from './pages/Landing'
 import LiveDemo from './pages/LiveDemo'
 import Overview from './pages/Overview'
 import Reorder from './pages/Reorder'
@@ -23,6 +24,7 @@ export default function App() {
             <EventStreamProvider>
               <BrowserRouter>
                 <Routes>
+                  <Route path="welcome" element={<Landing />} />
                   <Route element={<Layout />}>
                     <Route index element={<LiveDemo />} />
                     <Route path="overview" element={<Overview />} />

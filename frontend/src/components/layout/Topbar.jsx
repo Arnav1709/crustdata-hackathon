@@ -44,7 +44,7 @@ function ShopSwitcher() {
   )
 }
 
-function LangToggle() {
+export function LangToggle() {
   const { lang, setLang, t } = useT()
   return (
     <div role="group" aria-label={t('common.language')} className="flex rounded-control border-2 bg-surface p-0.5 shadow-hard-xs">

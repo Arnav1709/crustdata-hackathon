@@ -32,6 +32,7 @@ class Button:
 class Reply:
     text: str
     buttons: list[list[Button]] = field(default_factory=list)  # rows of buttons
+    image: bytes | None = None  # PNG; sent as a photo with `text` as its caption
 
 
 @dataclass
