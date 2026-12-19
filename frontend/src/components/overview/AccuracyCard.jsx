@@ -6,7 +6,7 @@ import Skeleton from '../ui/Skeleton'
 import { cx } from '../ui/cx'
 import ModelChip from '../forecasts/ModelChip'
 
-const MIX_BG = { holt_winters: 'bg-violet', seasonal_naive: 'bg-sky', moving_avg: 'bg-ink/25', category_profile: 'bg-marigold' }
+const MIX_BG = { holt_winters: 'bg-violet', seasonal_naive: 'bg-sky', weekday_level: 'bg-jade', ensemble: 'bg-chili', moving_avg: 'bg-ink/25', category_profile: 'bg-marigold' }
 
 function Meter({ label, pct, className }) {
   return (

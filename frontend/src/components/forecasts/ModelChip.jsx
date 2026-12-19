@@ -2,7 +2,7 @@ import { Sigma } from 'lucide-react'
 import { useT } from '../../i18n'
 import Badge from '../ui/Badge'
 
-const TONE = { holt_winters: 'violet', seasonal_naive: 'sky', moving_avg: 'neutral', category_profile: 'marigold' }
+const TONE = { holt_winters: 'violet', seasonal_naive: 'sky', weekday_level: 'jade', ensemble: 'chili', moving_avg: 'neutral', category_profile: 'marigold' }
 
 export default function ModelChip({ model, className }) {
   const { t } = useT()

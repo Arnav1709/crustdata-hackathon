@@ -103,21 +103,29 @@ def signal_effects(signals: list[Signal], category: str, days: list[date]):
     return out
 
 
-def _profiles(inputs: Inputs) -> dict[str, list[float]]:
-    """Weekday profile per category from products with enough history; '*' = whole shop."""
+def _profiles(inputs: Inputs, trim: int = 0) -> dict[str, list[float]]:
+    """Weekday profile per category from products with enough history; '*' = whole shop.
+    `trim` drops each series' last days (priors must not see the scored window)."""
     pooled: dict[str, list] = {}
     for p in inputs.products:
-        entry = inputs.series.get(p.id)
-        if entry and len(entry[1]) >= engine.MIN_HISTORY:
+        start, series = inputs.series.get(p.id, (None, np.zeros(0)))
+        if len(series) - trim >= engine.MIN_HISTORY:
+            entry = (start, series[: len(series) - trim])
             pooled.setdefault(p.category, []).append(entry)
             pooled.setdefault("*", []).append(entry)
     return {category: engine.weekday_profile(entries) for category, entries in pooled.items()}
 
 
-def forecast_product(product: Product, inputs: Inputs, profiles: dict | None = None) -> Result:
+def forecast_product(
+    product: Product, inputs: Inputs, profiles: dict | None = None, priors: dict | None = None
+) -> Result:
     start, series = inputs.series.get(product.id, (inputs.today, np.zeros(0)))
     if len(series) >= engine.MIN_HISTORY:
-        fit = engine.fit_series(series)
+        priors = priors if priors is not None else _profiles(inputs, trim=engine.HOLDOUT)
+        by_weekday = priors.get(product.category) or priors.get("*")
+        # engine profiles are positional: index i % 7 from the series start
+        prior = [by_weekday[(start.weekday() + j) % 7] for j in range(7)] if by_weekday else None
+        fit = engine.fit_series(series, prior)
     else:
         profiles = profiles if profiles is not None else _profiles(inputs)
         profile = profiles.get(product.category) or profiles.get("*") or [1.0] * 7
@@ -146,7 +154,8 @@ def compute(
     wanted = set(product_ids) if product_ids is not None else None
     targets = [p for p in inputs.products if wanted is None or p.id in wanted]
     profiles = _profiles(inputs)
-    return inputs, {p.id: forecast_product(p, inputs, profiles) for p in targets}
+    priors = _profiles(inputs, trim=engine.HOLDOUT)
+    return inputs, {p.id: forecast_product(p, inputs, profiles, priors) for p in targets}
 
 
 def _unique_reasons(reasons: list[list[dict]]) -> list[dict]:

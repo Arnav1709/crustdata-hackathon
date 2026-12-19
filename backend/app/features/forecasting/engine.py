@@ -12,6 +12,8 @@ HORIZON = 42
 MIN_HISTORY = 14
 HW_MIN_HISTORY = 28
 MA_WINDOW = 28
+PROFILE_WINDOW = 56
+SHRINK = 4  # pseudo-observations per weekday pulling a thin own profile to the category's
 Z80 = 1.2816  # two-sided 80 % band for the no-backtest fallback
 
 
@@ -38,16 +40,16 @@ def wape(actual: np.ndarray, forecast: np.ndarray) -> float | None:
     return float(np.sum(np.abs(actual - forecast)) / total)
 
 
-def moving_average(train: np.ndarray, h: int) -> np.ndarray:
+def moving_average(train: np.ndarray, h: int, prior=None) -> np.ndarray:
     return np.full(h, float(train[-MA_WINDOW:].mean()))
 
 
-def seasonal_naive(train: np.ndarray, h: int) -> np.ndarray:
+def seasonal_naive(train: np.ndarray, h: int, prior=None) -> np.ndarray:
     last_week = train[-7:]
     return np.array([last_week[i % 7] for i in range(h)], dtype=float)
 
 
-def holt_winters(train: np.ndarray, h: int) -> np.ndarray:
+def holt_winters(train: np.ndarray, h: int, prior=None) -> np.ndarray:
     # Level + additive weekly season; a trend term costs 6x the fit time and drifts over 42 days.
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -60,16 +62,47 @@ def holt_winters(train: np.ndarray, h: int) -> np.ndarray:
     return np.clip(out, 0, None)
 
 
+def weekday_level(train: np.ndarray, h: int, prior=None) -> np.ndarray:
+    """28-day level × the product's weekday shares, shrunk toward `prior` (category shares by
+    position mod 7 from the series start) when a weekday has few observations."""
+    level = float(train[-MA_WINDOW:].mean())
+    recent = train[-PROFILE_WINDOW:]
+    offset = len(train) - len(recent)
+    sums, counts = np.zeros(7), np.zeros(7)
+    for i, value in enumerate(recent):
+        sums[(offset + i) % 7] += value
+        counts[(offset + i) % 7] += 1
+    mean = float(recent.mean())
+    own = np.divide(sums, counts * mean, out=np.ones(7), where=(counts > 0) & (mean > 0))
+    base = np.asarray(prior if prior is not None else np.ones(7), dtype=float)
+    shares = (counts * own + SHRINK * base) / (counts + SHRINK)
+    shares = shares / shares.mean()
+    return np.array([level * shares[(len(train) + t) % 7] for t in range(h)])
+
+
+def ensemble(train: np.ndarray, h: int, prior=None) -> np.ndarray:
+    """Mean of the 28-day average, weekday level and (when eligible) Holt-Winters."""
+    parts = [moving_average(train, h), weekday_level(train, h, prior)]
+    if len(train) >= HW_MIN_HISTORY:
+        try:
+            parts.append(holt_winters(train, h))
+        except Exception:  # blend without it
+            pass
+    return np.mean(parts, axis=0)
+
+
 CANDIDATES = {
     "moving_avg": moving_average,
     "seasonal_naive": seasonal_naive,
+    "weekday_level": weekday_level,
+    "ensemble": ensemble,
     "holt_winters": holt_winters,
 }
 
 
 def candidates_for(n: int) -> list[str]:
     """Models that can be fitted on a training window of n days."""
-    names = ["moving_avg", "seasonal_naive"]
+    names = ["moving_avg", "seasonal_naive", "weekday_level", "ensemble"]
     if n >= HW_MIN_HISTORY:
         names.append("holt_winters")
     return names
@@ -80,7 +113,7 @@ def _split(series: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return series[:cut], series[cut:]
 
 
-def choose_model(train: np.ndarray) -> str:
+def choose_model(train: np.ndarray, prior=None) -> str:
     """Lowest WAPE on the last HOLDOUT days of `train`; MA if that window is short or empty."""
     if len(train) < MIN_HISTORY:
         return "moving_avg"
@@ -88,7 +121,7 @@ def choose_model(train: np.ndarray) -> str:
     scores = {}
     for name in candidates_for(len(inner)):
         try:
-            scores[name] = wape(val, CANDIDATES[name](inner, len(val)))
+            scores[name] = wape(val, CANDIDATES[name](inner, len(val), prior))
         except Exception:  # a failed fit just drops the candidate
             continue
     if scores.get("moving_avg") is None:
@@ -97,16 +130,16 @@ def choose_model(train: np.ndarray) -> str:
     return min(scored, key=lambda name: (scored[name], name != "moving_avg"))
 
 
-def fit_series(series: np.ndarray) -> Fit:
+def fit_series(series: np.ndarray, prior=None) -> Fit:
     """Needs ≥ MIN_HISTORY days. Rolling origin: the model is chosen on the window before the
     last HOLDOUT days and scored on them, so the reported WAPE is out of sample."""
     series = np.asarray(series, dtype=float)
     train, test = _split(series)
-    chosen = choose_model(train)
+    chosen = choose_model(train, prior)
     baseline = moving_average(train, len(test))
     try:
-        backtest = CANDIDATES[chosen](train, len(test))
-        likely = CANDIDATES[chosen](series, HORIZON)
+        backtest = CANDIDATES[chosen](train, len(test), prior)
+        likely = CANDIDATES[chosen](series, HORIZON, prior)
     except Exception:
         chosen, backtest = "moving_avg", baseline
         likely = moving_average(series, HORIZON)

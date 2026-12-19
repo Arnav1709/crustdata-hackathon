@@ -84,3 +84,34 @@ def test_model_is_chosen_before_the_scored_window():
     assert fit.model in ("seasonal_naive", "holt_winters")
     assert fit.wape > fit.baseline_wape
     assert engine.choose_model(series[:-14]) == fit.model
+
+
+def test_weekday_level_scales_the_28_day_level_by_weekday_shares():
+    series = weekly_series(56)
+    out = engine.weekday_level(series, 7)
+    level = series[-28:].mean()
+    # 8 weeks per weekday against SHRINK=4 flat pseudo-observations
+    own = np.array(WEEKLY) / np.mean(WEEKLY)
+    expected = (8 * own + 4) / 12
+    expected = level * expected / expected.mean()
+    assert np.allclose(out, expected)  # 56 days: position 56 % 7 = 0 is Monday again
+
+
+def test_weekday_level_leans_on_the_prior_when_history_is_thin():
+    flat = np.full(7, 10.0)
+    prior = [2.0, 1, 1, 1, 1, 1, 0.0]
+    out = engine.weekday_level(flat, 7, prior)
+    assert out[0] > 10 > out[6]
+    assert engine.weekday_level(flat, 7).tolist() == [10.0] * 7
+
+
+def test_ensemble_is_the_mean_of_its_parts():
+    short, long = weekly_series(20), weekly_series(60)
+    assert np.allclose(
+        engine.ensemble(short, 7),
+        (engine.moving_average(short, 7) + engine.weekday_level(short, 7)) / 2,
+    )
+    parts = [engine.moving_average(long, 7), engine.weekday_level(long, 7)]
+    parts.append(engine.holt_winters(long, 7))
+    assert np.allclose(engine.ensemble(long, 7), np.mean(parts, axis=0))
+    assert {"weekday_level", "ensemble"} <= set(engine.candidates_for(14))
