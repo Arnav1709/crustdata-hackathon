@@ -1,18 +1,29 @@
 """Onboarding on both channels: phone → name → type → location → language → step "stock"."""
 
+import hmac
 import html
 import re
 
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import func, select
 
 from app.agent import outbox
 from app.agent.registry import action, expect, handler
 from app.agent.types import Button, Ctx, Reply
-from app.config import settings
+from app.config import REPO_ROOT, settings
 from app.events import emit
 from app.features.onboarding import geo
 from app.models import Product, Shop
 
+
+class DemoSettings(BaseSettings):
+    """Read like app.config.settings; kept here because config.py is a platform file."""
+
+    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+    DEMO_LINK_CODE: str = ""
+
+
+demo_settings = DemoSettings()
 STEPS = ["phone", "name", "type", "location", "language"]
 ALL_KINDS = {"command", "text", "voice", "audio", "document", "photo", "contact", "location"}
 SHOP_TYPES = {
@@ -183,7 +194,9 @@ def _move_chat(ctx: Ctx, target: Shop, en: str, hi: str) -> list[Reply]:
     return []
 
 
-def _link_demo(ctx: Ctx) -> list[Reply] | None:
+def _link_demo(ctx: Ctx, arg: str) -> list[Reply] | None:
+    """`/start demo` links the demo shop while no chat holds it; taking it over from another
+    chat needs `/start demo-<DEMO_LINK_CODE>` (off when the code is unset)."""
     if not settings.DEMO_MODE or ctx.inbound.channel != "telegram":
         return None
     demo = ctx.db.scalar(select(Shop).where(Shop.is_demo.is_(True)).order_by(Shop.id).limit(1))
@@ -193,6 +206,10 @@ def _link_demo(ctx: Ctx) -> list[Reply] | None:
     en, hi = f"Linked to the demo shop <b>{name}</b>.", f"डेमो दुकान <b>{name}</b> से जुड़ गए।"
     if demo.id == ctx.shop.id:
         return _resume(ctx, en, hi)
+    code = demo_settings.DEMO_LINK_CODE
+    takeover = bool(code) and hmac.compare_digest(arg.encode(), f"demo-{code}".encode())
+    if demo.telegram_chat_id and not takeover:
+        return None
     return _move_chat(ctx, demo, en, hi)
 
 
@@ -200,9 +217,8 @@ def _link_demo(ctx: Ctx) -> list[Reply] | None:
 def onboarding(ctx: Ctx) -> list[Reply] | None:
     inbound = ctx.inbound
     if inbound.command == "/start":
-        if (inbound.text or "").split()[1:2] == ["demo"] and (
-            linked := _link_demo(ctx)
-        ) is not None:
+        arg = ((inbound.text or "").split()[1:2] or [""])[0]
+        if arg.startswith("demo") and (linked := _link_demo(ctx, arg)) is not None:
             return linked
         return _resume(ctx, *WELCOME)
     if inbound.kind == "command" or ctx.shop.onboarding_step not in STEPS:
@@ -212,12 +228,13 @@ def onboarding(ctx: Ctx) -> list[Reply] | None:
 
 def _answer_phone(ctx: Ctx, data: dict) -> list[Reply]:
     inbound, shop = ctx.inbound, ctx.shop
+    if inbound.channel == "telegram" and not (inbound.kind == "contact" and inbound.phone):
+        # Only a shared own contact proves ownership; a typed number could squat someone's shop.
+        note = both(
+            "Please tap the button to share your own number.", "कृपया बटन दबाकर अपना ही नंबर भेजें।"
+        )
+        return _ask(ctx, "phone", note=note)
     if inbound.kind == "contact":
-        if not inbound.phone:
-            note = both(
-                "Please share your own number with the button.", "कृपया बटन से अपना ही नंबर भेजें।"
-            )
-            return _ask(ctx, "phone", note=note)
         phone = parse_phone(inbound.phone if inbound.phone.startswith("+") else "+" + inbound.phone)
     else:
         phone = parse_phone(inbound.text) if inbound.kind == "text" else None
@@ -226,7 +243,7 @@ def _answer_phone(ctx: Ctx, data: dict) -> list[Reply]:
         return _ask(ctx, "phone", note=note)
     other = ctx.db.scalar(select(Shop).where(Shop.phone == phone, Shop.id != shop.id))
     if other is not None:
-        if inbound.kind == "contact":
+        if inbound.channel == "telegram":
             name = html.escape(other.name or "")
             return _move_chat(
                 ctx,
@@ -234,13 +251,7 @@ def _answer_phone(ctx: Ctx, data: dict) -> list[Reply]:
                 f"Welcome back! Linked to <b>{name}</b>.",
                 f"फिर से स्वागत है! <b>{name}</b> से जुड़ गए।",
             )
-        if inbound.channel == "telegram":
-            note = both(
-                "This number already has a shop. Share it with the button to link that shop.",
-                "इस नंबर की दुकान पहले से है। उसे जोड़ने के लिए बटन से नंबर भेजें।",
-            )
-        else:
-            note = both("This number belongs to another shop.", "यह नंबर किसी और दुकान का है।")
+        note = both("This number belongs to another shop.", "यह नंबर किसी और दुकान का है।")
         return _ask(ctx, "phone", note=note)
     shop.phone = phone
     _updated(ctx, "phone")

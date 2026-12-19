@@ -24,13 +24,15 @@ class Bot:
         self._token = token
         self.http = http
 
-    async def call(self, method: str, params: dict | None = None, *, timeout: float = 10.0) -> dict:
+    async def call(
+        self, method: str, params: dict | None = None, *, timeout: float = 10.0, attempts: int = 3
+    ) -> dict:
         """Telegram's response body; network failures become {"ok": False, "description": ...}.
 
-        Honours 429 retry_after (twice at most)."""
+        A 429 waits retry_after and tries again, up to `attempts` calls in total."""
         url = f"{API_URL}/bot{self._token}/{method}"
         body: dict = {}
-        for attempt in range(3):
+        for attempt in range(attempts):
             try:
                 resp = await self.http.post(url, json=params or {}, timeout=timeout)
                 body = resp.json()
@@ -42,7 +44,7 @@ class Bot:
             if body.get("ok"):
                 return body
             retry_after = (body.get("parameters") or {}).get("retry_after")
-            if body.get("error_code") == 429 and retry_after and attempt < 2:
+            if body.get("error_code") == 429 and retry_after and attempt < attempts - 1:
                 await asyncio.sleep(min(float(retry_after), MAX_RETRY_AFTER_S))
                 continue
             break

@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 from app.config import settings
-from app.features.onboarding import geo
+from app.features.onboarding import geo, handlers
 from app.features.onboarding.handlers import parse_phone
 from app.models import Event, Shop
 
@@ -137,14 +137,38 @@ def test_own_contact_with_existing_phone_links_that_shop(chat, inbound, db, shop
     assert welcome["channel"] == "telegram" and "Priya Test Pharmacy" in welcome["text"]
 
 
+def test_telegram_typed_phone_is_not_stored(chat, inbound, db):
+    chat(tg(inbound, "command", text="/start", chat_id="111"))
+    typed = reply(chat(tg(inbound, "text", text="9811111111", chat_id="111")))
+    assert "बटन दबाकर" in typed["text"] and typed["buttons"][0][0]["request"] == "contact"
+    squatter = db.query(Shop).filter_by(telegram_chat_id="111").one()
+    assert squatter.phone is None and squatter.onboarding_step == "phone"
+    # The real owner's own contact now creates their shop instead of joining a squatted one.
+    chat(tg(inbound, "command", text="/start", chat_id="222"))
+    chat(tg(inbound, "contact", chat_id="222", phone="919811111111"))
+    owner = db.query(Shop).filter_by(telegram_chat_id="222").one()
+    assert owner.phone == "+919811111111" and owner.id != squatter.id
+
+
 def test_typed_or_foreign_phone_does_not_link(chat, inbound, db, shop):
     chat(tg(inbound, "command", text="/start"))
     typed = reply(chat(tg(inbound, "text", text="+91 98000 00001")))
-    assert "बटन से नंबर भेजें" in typed["text"]
+    assert "बटन दबाकर" in typed["text"]
     foreign = reply(chat(tg(inbound, "contact", phone=None)))
     assert "अपना ही नंबर" in foreign["text"]
     db.refresh(shop)
     assert shop.telegram_chat_id is None and db.query(Shop).count() == 2
+
+
+def test_web_phone_of_another_shop_is_refused(chat, inbound, db, shop):
+    new = Shop(onboarding_step="phone")
+    db.add(new)
+    db.commit()
+    chat(inbound("command", text="/start", shop_id=new.id))
+    text = reply(chat(inbound("text", text="9800000001", shop_id=new.id)))["text"]
+    assert "किसी और दुकान" in text
+    db.refresh(new)
+    assert new.phone is None
 
 
 def test_start_demo_links_demo_shop(chat, inbound, db, monkeypatch):
@@ -160,6 +184,26 @@ def test_start_demo_links_demo_shop(chat, inbound, db, monkeypatch):
     assert demo.telegram_chat_id == "555" and db.query(Shop).count() == 2
     again = reply(chat(tg(inbound, "command", text="/start demo", chat_id="555")))
     assert "Priya Medical Store" in again["text"] and db.query(Shop).count() == 2
+
+
+def test_demo_takeover_needs_link_code(chat, inbound, db, monkeypatch):
+    demo = Shop(
+        name="Priya Medical Store", is_demo=True, onboarding_step="done", telegram_chat_id="1"
+    )
+    db.add(demo)
+    db.commit()
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    for text in ("/start demo", "/start demo-guess"):
+        chat(tg(inbound, "command", text=text, chat_id="666"))
+        db.refresh(demo)
+        assert demo.telegram_chat_id == "1"
+    monkeypatch.setattr(handlers.demo_settings, "DEMO_LINK_CODE", "s3cret")
+    chat(tg(inbound, "command", text="/start demo-wrong", chat_id="666"))
+    db.refresh(demo)
+    assert demo.telegram_chat_id == "1"
+    chat(tg(inbound, "command", text="/start demo-s3cret", chat_id="666"))
+    db.refresh(demo)
+    assert demo.telegram_chat_id == "666"
 
 
 def test_stale_buttons(chat, inbound, shop, db):

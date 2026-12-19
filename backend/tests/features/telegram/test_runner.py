@@ -50,6 +50,11 @@ async def make_runner():
             await r.close()
 
 
+@pytest.fixture(autouse=True)
+def typing(respx_mock):
+    return respx_mock.post(f"{API}/sendChatAction").mock(return_value=ok())
+
+
 @pytest.fixture
 def handled(monkeypatch):
     """Replaces core.handle; records (inbound, perf_counter at call)."""
@@ -97,7 +102,9 @@ async def test_offset_saved_before_handling_and_not_replayed(respx_mock, make_ru
 
 
 @pytest.mark.anyio
-async def test_update_reaches_core_fast_and_callback_answered(respx_mock, make_runner, handled):
+async def test_update_reaches_core_fast_and_callback_answered(
+    respx_mock, make_runner, handled, typing
+):
     answer = respx_mock.post(f"{API}/answerCallbackQuery").mock(return_value=ok())
     r = make_runner()
     update = {
@@ -112,6 +119,7 @@ async def test_update_reaches_core_fast_and_callback_answered(respx_mock, make_r
     r.dispatch([update, text_update(6, "PCM 12 bika")])
     await settle(r)
     assert sent(answer) == [{"callback_query_id": "cb9"}]
+    assert sent(typing) == [{"chat_id": "42", "action": "typing"}]  # text only, not the callback
     assert handled[0][0].action == "onb.lang:en"
     delays_ms = [(at - received) * 1000 for _, at in handled]
     print(f"update received -> core.handle: {[round(d, 1) for d in delays_ms]} ms")
@@ -119,8 +127,8 @@ async def test_update_reaches_core_fast_and_callback_answered(respx_mock, make_r
 
 
 @pytest.mark.anyio
-async def test_voice_typing_download_and_store(respx_mock, make_runner, handled):
-    action = respx_mock.post(f"{API}/sendChatAction").mock(return_value=ok())
+async def test_voice_typing_download_and_store(respx_mock, make_runner, handled, typing):
+    action = typing
     respx_mock.post(f"{API}/getFile").mock(return_value=ok({"file_path": "voice/file_7.oga"}))
     respx_mock.get(f"https://api.telegram.org/file/bot{TOKEN}/voice/file_7.oga").mock(
         return_value=httpx.Response(200, content=b"OggS-voice")
@@ -142,13 +150,26 @@ async def test_failed_download_tells_the_shop(
 ):
     shop.telegram_chat_id = "42"
     db.commit()
-    respx_mock.post(f"{API}/sendChatAction").mock(return_value=ok())
     r = make_runner()
     big = {"file_id": "d1", "file_name": "huge.pdf", "file_size": 50 * 1024 * 1024}
     r.dispatch([{"update_id": 1, "message": {"chat": CHAT, "document": big}}])
     await settle(r)
     assert handled == []
     assert "20 MB" in events_of("chat.message")[-1]["text"]
+
+
+@pytest.mark.anyio
+async def test_failure_logs_and_apologises(respx_mock, make_runner, monkeypatch, caplog):
+    def broken(inbound):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(core, "handle", broken)
+    send = respx_mock.post(f"{API}/sendMessage").mock(return_value=ok())
+    r = make_runner()
+    r.dispatch([text_update(1, "hi")])
+    await settle(r)
+    assert "telegram update failed" in caplog.text
+    assert sent(send)[0]["chat_id"] == "42" and "Sorry" in sent(send)[0]["text"]
 
 
 @pytest.mark.anyio
@@ -307,13 +328,23 @@ def test_status_endpoint(client, shop, db, respx_mock, monkeypatch):
         "linked": False,
     }
     monkeypatch.setattr(settings, "TELEGRAM_BOT_TOKEN", TOKEN)
-    get_me = respx_mock.post(f"{API}/getMe").mock(return_value=ok({"username": "Dukaan67bot"}))
     shop.telegram_chat_id = "42"
     db.commit()
+    respx_mock.post(f"{API}/getMe").mock(
+        side_effect=[
+            httpx.Response(
+                429, json={"ok": False, "error_code": 429, "parameters": {"retry_after": 60}}
+            ),
+            ok({"username": "Dukaan67bot"}),
+        ]
+    )
+    started = time.perf_counter()
+    assert client.get("/api/telegram/status").json()["bot_username"] is None
+    assert time.perf_counter() - started < 1  # no retry_after wait on the request path
     for _ in range(2):
         body = client.get("/api/telegram/status").json()
         assert body == {"enabled": True, "bot_username": "Dukaan67bot", "linked": True}
-    assert get_me.call_count == 1
+    assert respx_mock.routes[-1].call_count == 2
 
 
 def test_startup_hook_idle_without_token():

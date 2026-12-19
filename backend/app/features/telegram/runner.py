@@ -25,6 +25,8 @@ OFFSET_KEY = "telegram.offset"
 BOT_API_FILE_LIMIT = 20 * 1024 * 1024  # getFile refuses bigger files
 FILE_KINDS = {"voice", "audio", "document", "photo"}
 
+APOLOGY = f"{core.APOLOGY[1]}\n{core.APOLOGY[0]}"
+
 status: dict = {"bot_username": None}
 
 
@@ -113,19 +115,22 @@ class Runner:
             self.spawn(
                 self.bot.call("answerCallbackQuery", {"callback_query_id": incoming.callback_id})
             )
-        download = None
-        if inbound.kind in FILE_KINDS:
+        else:
             self.spawn(
                 self.bot.call("sendChatAction", {"chat_id": inbound.chat_id, "action": "typing"})
             )
-            download = self.spawn(self.download(incoming))
+        download = self.spawn(self.download(incoming)) if inbound.kind in FILE_KINDS else None
         async with self._chat_locks[inbound.chat_id]:
-            if download is not None:
-                inbound.file = await download
-                if inbound.file is None:
-                    await asyncio.to_thread(file_failed, inbound.chat_id)
-                    return
-            await asyncio.to_thread(core.handle, inbound)
+            try:
+                if download is not None:
+                    inbound.file = await download
+                    if inbound.file is None:
+                        await asyncio.to_thread(file_failed, inbound.chat_id)
+                        return
+                await asyncio.to_thread(core.handle, inbound)
+            except Exception:
+                log.exception("telegram update failed (%s)", inbound.kind)
+                self.spawn(self.send_message(inbound.chat_id, {"text": APOLOGY, "buttons": []}))
 
     async def download(self, incoming: mapping.Incoming) -> storage.StoredFile | None:
         limit = min(settings.MAX_UPLOAD_MB * 1024 * 1024, BOT_API_FILE_LIMIT)
@@ -180,8 +185,9 @@ class Runner:
 
 
 async def bot_username(bot: Bot) -> str | None:
+    """Cached after the first success; one 3 s attempt otherwise (no 429 wait)."""
     if status["bot_username"] is None:
-        res = await bot.call("getMe", timeout=3.0)
+        res = await bot.call("getMe", timeout=3.0, attempts=1)
         status["bot_username"] = (res.get("result") or {}).get("username")
     return status["bot_username"]
 
