@@ -6,7 +6,7 @@ setup:
 
 dev:
 	@trap 'kill 0' INT TERM; \
-	(cd backend && uv run uvicorn app.main:app --reload --reload-dir app --port 8000) & \
+	(cd backend && DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib uv run uvicorn app.main:app --reload --reload-dir app --port 8000) & \
 	(cd frontend && npm run dev) & \
 	wait
 
