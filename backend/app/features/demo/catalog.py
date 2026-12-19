@@ -88,7 +88,10 @@ WEEKDAY = [1.15, 1.0, 0.95, 0.95, 1.0, 1.2, 0.8]  # Mon..Sun
 # Extra demand reached on the last history day, ramped in over the last 30 days.
 TRENDING = {"Dolo 650": 0.6, "Odomos cream 50g": 0.8, "ORS sachets": 0.4}
 # Days of cover at preload: Dolo alerts at once; the demo voice note (PCM 12) tips Paracetamol.
-STOCK_DAYS = {"Paracetamol 500mg": 4.5, "Dolo 650": 2.5}
+STOCK_DAYS = {"Paracetamol 500mg": 3.3, "Dolo 650": 2.5}
+# Sold this morning, above today's forecast: the forecaster nets today's sales against day 0,
+# so stock lasts 1 + 3.3 days and the voice note's −12 takes it under lead time + 1.
+MORNING_SOLD = {"Paracetamol 500mg": 1.25}  # × today's expected demand
 # name → (qty, days to expiry) of a second, near-expiry batch.
 NEAR_EXPIRY = {
     "Digene gel 200ml": (3, 9),
@@ -142,7 +145,7 @@ SIGNALS = [
     },
     {
         "kind": "weather",
-        "title": "Heavy rain expected in Nagpur",
+        "title": "Heavy rain forecast",  # T5's weather title, so a real run updates this row
         "detail": "Over 10 mm of rain forecast on 3 of the next 4 days.",
         "categories": ["ors_hydration", "cold_cough", "mosquito_repellent", "rainwear"],
         "multiplier": 1.2,
@@ -185,18 +188,31 @@ class Batch:
     expiry: date
 
 
+def daily_demand(today: date, history: list[tuple[date, Item, int]]) -> dict[str, float]:
+    """14-day average × today's signal multiplier, per product name."""
+    recent = {item.name: 0 for item in CATALOG}
+    for day, item, qty in history:
+        if (today - day).days <= 14:
+            recent[item.name] += qty
+    return {
+        item.name: recent[item.name] / 14 * signal_multiplier(item.category) for item in CATALOG
+    }
+
+
+def morning_sales(today: date, history: list[tuple[date, Item, int]]) -> dict[str, int]:
+    demand = daily_demand(today, history)
+    factor = WEEKDAY[today.weekday()]
+    return {name: math.ceil(demand[name] * factor * x) for name, x in MORNING_SOLD.items()}
+
+
 def opening_stock(today: date, history: list[tuple[date, Item, int]]) -> dict[str, list[Batch]]:
     """Batches per product (nearest expiry first); totals give each product its days of cover."""
     rng = np.random.default_rng(SEED + 1)
-    recent: dict[str, int] = {}
-    for day, item, qty in history:
-        if (today - day).days <= 14:
-            recent[item.name] = recent.get(item.name, 0) + qty
+    demand = daily_demand(today, history)
     stock = {}
     for i, item in enumerate(CATALOG):
         cover = STOCK_DAYS.get(item.name) or float(rng.integers(10, 30))
-        daily = recent.get(item.name, 0) / 14 * signal_multiplier(item.category)
-        total = max(4, math.ceil(daily * cover))
+        total = max(4, math.ceil(demand[item.name] * cover))
         main_expiry = today + timedelta(days=int(rng.integers(150, 700)))
         batches = []
         if item.name in NEAR_EXPIRY:
@@ -208,8 +224,29 @@ def opening_stock(today: date, history: list[tuple[date, Item, int]]) -> dict[st
     return stock
 
 
+def bill_no(day: date, serial: int) -> str:
+    return f"PMS-{day:%y%m}-{serial:05d}"
+
+
+def history_bills(history: list[tuple[date, Item, int]]) -> list[tuple[str, date, Item, int]]:
+    """Each day's item totals as bills of up to 3 lines, one serial across the period."""
+    rows, n = [], 1
+    by_day: dict[date, list] = {}
+    for day, item, qty in history:
+        by_day.setdefault(day, []).append((item, qty))
+    for day, lines in by_day.items():
+        for i, (item, qty) in enumerate(lines):
+            if i and i % 3 == 0:
+                n += 1
+            rows.append((bill_no(day, n), day, item, qty))
+        n += 1
+    return rows
+
+
 def todays_bills(today: date) -> list[dict]:
-    """A morning of counter bills (09:05–13:30): bill_no, time, item, qty."""
+    """A morning of counter bills (09:05–13:30), continuing the history's bill serial."""
+    last = history_bills(sales_history(today))[-1][0]
+    first = int(last.rsplit("-", 1)[1]) + 1
     rng = np.random.default_rng(SEED + 2)
     weights = np.array([item.per_day for item in CATALOG])
     weights = weights / weights.sum()
@@ -222,7 +259,7 @@ def todays_bills(today: date) -> list[dict]:
             item = CATALOG[idx]
             bills.append(
                 {
-                    "bill_no": f"PMS-{today:%y%m}-{1041 + n}",
+                    "bill_no": bill_no(today, first + n),
                     "time": f"{minutes // 60:02d}:{minutes % 60:02d}",
                     "item": item,
                     "qty": int(rng.integers(1, 3)),

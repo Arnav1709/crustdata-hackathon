@@ -123,6 +123,18 @@ def _add_products(db: Session, shop: Shop, today: date) -> dict[str, Product]:
             for day, item, qty in history
         ],
     )
+    for name, qty in catalog.morning_sales(today, history).items():
+        item = catalog.by_name()[name]
+        db.add(
+            Sale(
+                shop_id=shop.id,
+                product_id=products[name].id,
+                day=today,
+                qty=qty,
+                amount=round(qty * item.price, 2),
+                source="demo",
+            )
+        )
     return products
 
 

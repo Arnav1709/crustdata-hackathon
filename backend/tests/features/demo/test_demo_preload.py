@@ -16,12 +16,23 @@ def _preload(db, **kw):
     return shop
 
 
-def _days_of_cover(db, product, today):
-    since = today - timedelta(days=14)
-    sold = db.scalar(
-        select(func.sum(Sale.qty)).where(Sale.product_id == product.id, Sale.day >= since)
-    )
-    return product.stock_qty / (sold / 14 * catalog.signal_multiplier(product.category))
+def _days_to_stockout(db, product, today):
+    """T4's walk: a weekday-shaped forecast, day 0 netted by what was already sold today."""
+
+    def sold(*where):
+        return db.scalar(select(func.sum(Sale.qty)).where(Sale.product_id == product.id, *where))
+
+    daily = sold(Sale.day >= today - timedelta(days=14), Sale.day < today) / 14
+    daily *= catalog.signal_multiplier(product.category)
+    left, sold_today = product.stock_qty, sold(Sale.day == today) or 0
+    for i in range(60):
+        need = daily * catalog.WEEKDAY[(today + timedelta(days=i)).weekday()]
+        if i == 0:
+            need = max(0.0, need - sold_today)
+        if need >= left:
+            return i + left / need
+        left -= need
+    return 60.0
 
 
 def test_preload_builds_onboarded_shop(db):
@@ -57,11 +68,11 @@ def test_stock_is_tuned_for_the_alert_demo(db):
     pcm = matching.match_product(db, shop.id, "पीसीएम").product
     assert pcm.name == "Paracetamol 500mg"
     lead = pcm.lead_time_days + 1  # alerts fire at days_to_stockout ≤ lead time + 1
-    assert _days_of_cover(db, pcm, today) > lead
-    stock.change_stock(db, pcm, -12, reason="sale", source="voice")  # the demo voice note
-    assert _days_of_cover(db, pcm, today) <= lead
+    assert lead < _days_to_stockout(db, pcm, today) < lead + 0.6
+    stock.record_sale(db, pcm, 12, day=today, source="voice")  # the demo voice note
+    assert lead - 0.6 < _days_to_stockout(db, pcm, today) <= lead
     dolo = matching.match_product(db, shop.id, "Dolo 650").product
-    assert _days_of_cover(db, dolo, today) <= 3
+    assert _days_to_stockout(db, dolo, today) <= 3
 
 
 def test_demo_words_match_the_catalogue(db):

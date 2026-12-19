@@ -1,18 +1,21 @@
 """Writes the demo files into DATA_DIR/demo: PDFs, XLSX, voice notes, images and recorded.json."""
 
 import hashlib
+import io
 import json
 import logging
 import shutil
 import subprocess
 import tempfile
 import textwrap
+import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
 from openpyxl import Workbook
 from openpyxl.styles import Font
+from openpyxl.xml.functions import tostring
 from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -223,36 +226,24 @@ def _sales_xlsx(path: Path, today: date, history) -> None:
     stamp = datetime(today.year, today.month, today.day)
     wb.properties.created = wb.properties.modified = stamp
     wb.properties.creator = catalog.SHOP["name"]
-    wb.save(path)
-
-
-def _bills_of_history(history) -> list[list]:
-    """Groups each day's item totals into bills of up to 3 lines, numbered across the period."""
-    rows, n = [], 1
-    by_day: dict[date, list] = {}
-    for day, item, qty in history:
-        by_day.setdefault(day, []).append((item, qty))
-    for day, lines in by_day.items():
-        for i, (item, qty) in enumerate(lines):
-            if i and i % 3 == 0:
-                n += 1
-            bill = f"PMS-{day:%y%m}-{n:05d}"
-            rows.append(
-                [
-                    bill,
-                    f"{day:%d-%m-%Y}",
-                    item.name,
-                    qty,
-                    _money(item.price),
-                    _money(qty * item.price),
-                ]
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    # save() stamps "modified" and the zip entries with now; fixed values keep git clean.
+    wb.properties.modified = stamp
+    core = tostring(wb.properties.to_tree())
+    with zipfile.ZipFile(buffer) as src, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            data = core if info.filename == "docProps/core.xml" else src.read(info.filename)
+            dst.writestr(
+                zipfile.ZipInfo(info.filename, stamp.timetuple()[:6]), data, zipfile.ZIP_DEFLATED
             )
-        n += 1
-    return rows
 
 
 def _sales_billing_pdf(path: Path, history) -> None:
-    rows = _bills_of_history(history)
+    rows = [
+        [bill, f"{day:%d-%m-%Y}", item.name, qty, _money(item.price), _money(qty * item.price)]
+        for bill, day, item, qty in catalog.history_bills(history)
+    ]
     header = ["Bill No", "Date", "Item", "Qty", "Rate", "Amount"]
     # One table per page: reportlab re-splits one 3,000-row table page by page (slow).
     story = []

@@ -49,6 +49,11 @@ def test_files_parse_into_catalog_rows():
     today = _rows(demo_dir() / "03_billing_today.pdf")
     names = {item.name for item in catalog.CATALOG}
     assert len({r[0] for r in today}) == 38 and {r[1] for r in today} == {"19-12-2026"}
+    serial = int(billing[-1][0].rsplit("-", 1)[1])  # today's bills continue the register
+    assert (
+        today[0][0] == f"PMS-2612-{serial + 1:05d}"
+        and today[-1][0] == f"PMS-2612-{serial + 38:05d}"
+    )
     assert {r[3] for r in today} <= names and len({(r[0], r[3]) for r in today}) == len(today)
 
     sheet = load_workbook(demo_dir() / "02_sales_90d.xlsx").active
@@ -89,9 +94,9 @@ def test_recorded_json_matches_files():
 
 def test_regenerating_gives_identical_bytes():
     write_files(TODAY, audio=False)
-    first = {p.name: p.read_bytes() for p in demo_dir().iterdir() if p.suffix != ".xlsx"}
+    first = {p.name: p.read_bytes() for p in demo_dir().iterdir()}
     write_files(TODAY, audio=False)
-    assert {p.name: p.read_bytes() for p in demo_dir().iterdir() if p.suffix != ".xlsx"} == first
+    assert {p.name: p.read_bytes() for p in demo_dir().iterdir()} == first
 
 
 def test_aliases_are_unambiguous():
