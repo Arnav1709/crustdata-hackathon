@@ -128,6 +128,36 @@ def test_crustdata_retries_once_on_5xx(keys, respx_mock):
     assert route.call_count == 2
 
 
+def test_crustdata_retry_does_not_hold_the_write_lock(keys, respx_mock, db, shop):
+    from app import db as database
+
+    def second(request):
+        other = database.get_engine().raw_connection()
+        try:  # raises "database is locked" if the first attempt's log still holds the lock
+            other.execute("PRAGMA busy_timeout = 100")
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("ROLLBACK")
+        finally:
+            other.close()
+        return httpx.Response(200, json={"ok": True})
+
+    db.commit()
+    respx_mock.post(CRUST).mock(side_effect=[httpx.Response(503), second])
+    assert crustdata.post("/company/search", {}, db=db, shop_id=shop.id) == {"ok": True}
+    db.commit()
+    statuses = [e.payload["status"] for e in db.query(Event).filter_by(type="crustdata.call")]
+    assert statuses == [503, 200]
+
+
+def test_crustdata_log_failure_never_raises(keys, respx_mock, db, shop, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(crustdata, "emit", boom)
+    respx_mock.post(CRUST).mock(return_value=httpx.Response(200, json={"ok": True}))
+    assert crustdata.post("/company/search", {}, db=db, shop_id=shop.id) == {"ok": True}
+
+
 def test_crustdata_timeout_twice_is_none(keys, respx_mock):
     route = respx_mock.post(CRUST).mock(side_effect=httpx.ReadTimeout("slow"))
     assert crustdata.post("/company/search", {}) is None
