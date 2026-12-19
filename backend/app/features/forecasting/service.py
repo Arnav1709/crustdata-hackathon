@@ -3,17 +3,19 @@
 import logging
 import math
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from app import jobs
+from app.config import settings
 from app.db import utcnow
 from app.events import emit
 from app.features.forecasting import engine, reorder
-from app.models import Forecast, Product, ProductBatch, Sale, Signal, iso
+from app.models import Forecast, Product, ProductBatch, Sale, Shop, Signal, iso
 
 log = logging.getLogger(__name__)
 
@@ -42,8 +44,14 @@ class Result:
     reasons: list[list[dict]]
 
 
+def local_today(shop: Shop | None) -> date:
+    """The shop's calendar date; the server clock may be UTC."""
+    tz = (shop.timezone if shop else None) or settings.TIMEZONE
+    return datetime.now(ZoneInfo(tz)).date()
+
+
 def load_inputs(db: Session, shop_id: int, today: date | None = None) -> Inputs:
-    today = today or date.today()
+    today = today or local_today(db.get(Shop, shop_id))
     products = list(db.scalars(select(Product).where(Product.shop_id == shop_id)))
     rows = db.execute(
         select(Sale.product_id, Sale.day, func.sum(Sale.qty))
@@ -65,12 +73,10 @@ def load_inputs(db: Session, shop_id: int, today: date | None = None) -> Inputs:
         for day, qty in days.items():
             values[(day - start).days] = qty
         series[product_id] = (start, values)
+    # The signals job re-saves still-active signals every day: only the latest day counts.
+    latest = db.scalar(select(func.max(Signal.day)).where(Signal.shop_id == shop_id))
     signals = list(
-        db.scalars(
-            select(Signal).where(
-                Signal.shop_id == shop_id, Signal.day >= today - timedelta(days=60)
-            )
-        )
+        db.scalars(select(Signal).where(Signal.shop_id == shop_id, Signal.day == latest))
     )
     return Inputs(today, products, series, signals)
 
@@ -131,9 +137,11 @@ def forecast_product(product: Product, inputs: Inputs, profiles: dict | None = N
     )
 
 
-def compute(db: Session, shop_id: int, product_ids: list[int] | None = None):
+def compute(
+    db: Session, shop_id: int, product_ids: list[int] | None = None, today: date | None = None
+):
     """Read everything, release the lock, then do the maths: (inputs, {product_id: Result})."""
-    inputs = load_inputs(db, shop_id)
+    inputs = load_inputs(db, shop_id, today)
     db.commit()
     wanted = set(product_ids) if product_ids is not None else None
     targets = [p for p in inputs.products if wanted is None or p.id in wanted]
@@ -249,9 +257,11 @@ def save(db: Session, shop_id: int, today: date, results: dict[int, Result]) -> 
     return ids
 
 
-def refresh(db: Session, shop_id: int, product_ids: list[int] | None = None) -> list[int]:
+def refresh(
+    db: Session, shop_id: int, product_ids: list[int] | None = None, today: date | None = None
+) -> list[int]:
     """product_ids None = every product of the shop. The caller commits."""
-    inputs, results = compute(db, shop_id, product_ids)
+    inputs, results = compute(db, shop_id, product_ids, today)
     if not results:
         return []
     ids = save(db, shop_id, inputs.today, results)

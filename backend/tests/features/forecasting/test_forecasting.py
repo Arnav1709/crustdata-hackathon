@@ -1,5 +1,5 @@
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -75,6 +75,45 @@ def test_signal_raises_its_categories_on_its_dates(db, shop, paracetamol, make_p
             assert row.likely == 10 and row.reasons == []
         assert plain[today + timedelta(days=offset)].likely == 10
     assert db.get(Product, paracetamol.id).meta["forecast"]["next7"]["likely"] == 77.5
+
+
+def test_signal_resaved_daily_counts_once(db, shop, paracetamol):
+    today = date.today()
+    for day in (today - timedelta(days=1), today):
+        db.add(
+            Signal(
+                shop_id=shop.id,
+                day=day,
+                kind="news",
+                title="Dengue cases rising in Nagpur",
+                categories=["fever_pain"],
+                multiplier=1.3,
+                starts=day,
+                ends=today + timedelta(days=6),
+            )
+        )
+    db.commit()
+    service.refresh(db, shop.id, today=today)
+    db.commit()
+    row = db.scalars(
+        select(Forecast).where(Forecast.product_id == paracetamol.id, Forecast.day == today)
+    ).one()
+    assert row.multiplier == 1.3 and row.likely == 13
+    assert [r["text"] for r in row.reasons] == ["Dengue cases rising in Nagpur"]
+
+
+def test_today_comes_from_the_shop_timezone(db, shop, monkeypatch):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 19, 20, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(service, "datetime", Frozen)
+    assert service.local_today(shop) == date(2026, 12, 20)  # 02:00 IST, still 19th in UTC
+    shop.timezone = "UTC"
+    db.commit()
+    assert service.load_inputs(db, shop.id).today == date(2026, 12, 19)
+    assert service.local_today(None) == date(2026, 12, 20)
 
 
 def test_signal_multipliers_are_capped(db, shop):

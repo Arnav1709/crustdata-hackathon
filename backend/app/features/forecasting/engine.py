@@ -68,31 +68,44 @@ CANDIDATES = {
 
 
 def candidates_for(n: int) -> list[str]:
+    """Models that can be fitted on a training window of n days."""
     names = ["moving_avg", "seasonal_naive"]
     if n >= HW_MIN_HISTORY:
         names.append("holt_winters")
     return names
 
 
-def fit_series(series: np.ndarray) -> Fit:
-    """Needs ≥ MIN_HISTORY days: picks the lowest holdout WAPE, refits it on everything."""
-    series = np.asarray(series, dtype=float)
-    split = max(7, len(series) - HOLDOUT)  # 14-20 days: keep one full week to learn from
-    train, test = series[:split], series[split:]
-    forecasts: dict[str, np.ndarray] = {}
-    for name in candidates_for(len(series)):
+def _split(series: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    cut = max(7, len(series) - HOLDOUT)  # short series: keep one full week to learn from
+    return series[:cut], series[cut:]
+
+
+def choose_model(train: np.ndarray) -> str:
+    """Lowest WAPE on the last HOLDOUT days of `train`; MA if that window is short or empty."""
+    if len(train) < MIN_HISTORY:
+        return "moving_avg"
+    inner, val = _split(train)
+    scores = {}
+    for name in candidates_for(len(inner)):
         try:
-            forecasts[name] = CANDIDATES[name](train, len(test))
+            scores[name] = wape(val, CANDIDATES[name](inner, len(val)))
         except Exception:  # a failed fit just drops the candidate
             continue
-    scores = {name: wape(test, f) for name, f in forecasts.items()}
-    baseline = forecasts["moving_avg"]
-    if scores["moving_avg"] is None:
-        chosen = "moving_avg"
-    else:
-        chosen = min(scores, key=lambda name: (scores[name], name != "moving_avg"))
-    backtest = forecasts[chosen]
+    if scores.get("moving_avg") is None:
+        return "moving_avg"
+    scored = {name: score for name, score in scores.items() if score is not None}
+    return min(scored, key=lambda name: (scored[name], name != "moving_avg"))
+
+
+def fit_series(series: np.ndarray) -> Fit:
+    """Needs ≥ MIN_HISTORY days. Rolling origin: the model is chosen on the window before the
+    last HOLDOUT days and scored on them, so the reported WAPE is out of sample."""
+    series = np.asarray(series, dtype=float)
+    train, test = _split(series)
+    chosen = choose_model(train)
+    baseline = moving_average(train, len(test))
     try:
+        backtest = CANDIDATES[chosen](train, len(test))
         likely = CANDIDATES[chosen](series, HORIZON)
     except Exception:
         chosen, backtest = "moving_avg", baseline
@@ -105,8 +118,8 @@ def fit_series(series: np.ndarray) -> Fit:
         low=np.minimum(np.clip(likely + q10, 0, None), likely),
         high=np.maximum(likely + q90, likely),
         sigma=float(np.std(residuals, ddof=1)) if len(residuals) > 1 else 0.0,
-        wape=scores[chosen],
-        baseline_wape=scores["moving_avg"],
+        wape=wape(test, backtest),
+        baseline_wape=wape(test, baseline),
         abs_err=float(np.sum(np.abs(residuals))),
         actual_sum=float(np.sum(test)),
         baseline_abs_err=float(np.sum(np.abs(test - baseline))),

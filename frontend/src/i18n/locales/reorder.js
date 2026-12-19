@@ -20,6 +20,7 @@ export default {
     onHand: '{n} on hand',
     daysLeft: '{n} d',
     leadDays: '{n} d',
+    reviewDays: '+ {n} d review',
     safetyIncl: 'incl. {n} safety',
     noSupplier: 'No saved supplier',
     supplier: 'Supplier: {name}',
@@ -39,7 +40,7 @@ export default {
     emptyBody: 'Add your stock list and sales; the reorder plan fills in by itself.',
     emptyFilter: 'No products in this group.',
     barLabel: 'Usable stock of {name} against its reorder point',
-    explain: 'Reorder point = forecast demand over the lead time + safety stock (z·σ·√lead time). Order brings stock up to demand over lead time + 7-day review, rounded up to the minimum order.',
+    explain: 'Reorder point = forecast demand over the lead time + safety stock (z·σ·√lead time). Order brings stock up to demand over lead time + the product’s review period, rounded up to the minimum order.',
   },
   hi: {
     title: 'दोबारा ऑर्डर की योजना',
@@ -62,6 +63,7 @@ export default {
     onHand: '{n} दुकान में',
     daysLeft: '{n} दिन',
     leadDays: '{n} दिन',
+    reviewDays: '+ {n} दिन समीक्षा',
     safetyIncl: '{n} सुरक्षा सहित',
     noSupplier: 'कोई सप्लायर सेव नहीं',
     supplier: 'सप्लायर: {name}',
@@ -81,6 +83,6 @@ export default {
     emptyBody: 'स्टॉक लिस्ट और बिक्री भेजें; ऑर्डर योजना अपने आप भर जाएगी।',
     emptyFilter: 'इस समूह में कोई सामान नहीं।',
     barLabel: '{name} का काम का स्टॉक, दोबारा ऑर्डर बिंदु के मुकाबले',
-    explain: 'दोबारा ऑर्डर बिंदु = डिलीवरी समय की अनुमानित मांग + सुरक्षा स्टॉक (z·σ·√डिलीवरी समय)। ऑर्डर स्टॉक को डिलीवरी समय + 7 दिन की मांग तक लाता है, न्यूनतम ऑर्डर तक ऊपर गोल करके।',
+    explain: 'दोबारा ऑर्डर बिंदु = डिलीवरी समय की अनुमानित मांग + सुरक्षा स्टॉक (z·σ·√डिलीवरी समय)। ऑर्डर स्टॉक को डिलीवरी समय + सामान की समीक्षा अवधि की मांग तक लाता है, न्यूनतम ऑर्डर तक ऊपर गोल करके।',
   },
 }

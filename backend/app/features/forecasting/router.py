@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -102,6 +102,7 @@ class ReorderOut(BaseModel):
     safety_stock: float | None
     reorder_point: float | None
     order_up_to: float | None
+    review_period_days: int
     order_qty: float | None
     order_value: float | None
     days_to_stockout: float | None
@@ -129,7 +130,7 @@ def _products(db: Session, shop: Shop) -> list[Product]:
 @router.get("/overview", response_model=OverviewOut)
 def overview(shop: Shop = Depends(current_shop), db: Session = Depends(get_db)):
     products = _products(db, shop)
-    soon = date.today() + timedelta(days=30)
+    soon = service.local_today(shop) + timedelta(days=30)
     expiring = db.execute(
         select(
             func.count(func.distinct(ProductBatch.product_id)),
@@ -192,7 +193,7 @@ def forecast_detail(
     p = db.get(Product, product_id)
     if p is None or p.shop_id != shop.id:
         raise HTTPException(404, "product not found")
-    today = date.today()
+    today = service.local_today(shop)
     start = today - timedelta(days=HISTORY_DAYS)
     sold = dict(
         db.execute(
@@ -274,6 +275,7 @@ def reorder_list(shop: Shop = Depends(current_shop), db: Session = Depends(get_d
                 "safety_stock": p.safety_stock,
                 "reorder_point": p.reorder_point,
                 "order_up_to": fc.get("order_up_to"),
+                "review_period_days": p.review_period_days,
                 "order_qty": p.order_qty,
                 "order_value": round(p.order_qty * p.unit_cost, 2)
                 if p.order_qty and p.unit_cost

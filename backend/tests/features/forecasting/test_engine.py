@@ -73,3 +73,14 @@ def test_weekday_profile_and_short_history_fallback():
     assert engine.weekday_profile([]) == [1.0] * 7
     assert np.allclose(engine.profile_fit(np.zeros(0), profile, monday).likely, 0)
     assert monday + timedelta(days=6) == date(2026, 12, 6)
+
+
+def test_model_is_chosen_before_the_scored_window():
+    # Weekly pattern until the last 14 days, then flat at the same mean: selection still
+    # picks a seasonal model, and the honest score can lose to the average.
+    pattern = weekly_series(76)
+    series = np.concatenate([pattern, np.full(14, round(pattern[-28:].mean()))])
+    fit = engine.fit_series(series)
+    assert fit.model in ("seasonal_naive", "holt_winters")
+    assert fit.wape > fit.baseline_wape
+    assert engine.choose_model(series[:-14]) == fit.model

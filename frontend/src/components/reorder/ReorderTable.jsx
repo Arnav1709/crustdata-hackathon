@@ -41,7 +41,18 @@ export default function ReorderTable({ rows, empty }) {
       },
     },
     { key: 'days', header: t('reorder.col.days'), align: 'center', render: (r) => <DaysLeft days={r.days_to_stockout} leadTime={r.lead_time_days} /> },
-    { key: 'lead', header: t('reorder.col.lead'), align: 'right', className: 'tabular-nums', render: (r) => t('reorder.leadDays', { n: r.lead_time_days }) },
+    {
+      key: 'lead',
+      header: t('reorder.col.lead'),
+      align: 'right',
+      className: 'tabular-nums whitespace-nowrap',
+      render: (r) => (
+        <div className="flex flex-col items-end">
+          <span>{t('reorder.leadDays', { n: r.lead_time_days })}</span>
+          <span className="text-xs text-muted">{t('reorder.reviewDays', { n: r.review_period_days })}</span>
+        </div>
+      ),
+    },
     {
       key: 'rop',
       header: t('reorder.col.rop'),
