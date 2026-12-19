@@ -11,6 +11,8 @@ export class ApiError extends Error {
 
 let shopId = localStorage.getItem(SHOP_KEY) || ''
 
+export const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
 export function getShopId() {
   return shopId
 }
@@ -29,13 +31,36 @@ export function buildUrl(path, params) {
   return url.pathname + url.search
 }
 
+// Route table from FastAPI's OpenAPI doc, so endpoints a feature hasn't shipped yet
+// fail as 404 without a network call (and without a console error).
+let routes = null
+function loadRoutes() {
+  routes ??= fetch('/openapi.json')
+    .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.statusText))))
+    .then((doc) =>
+      Object.entries(doc.paths || {}).map(([p, ops]) => ({
+        re: new RegExp(`^${p.replace(/\{[^}]+\}/g, '[^/]+')}/?$`),
+        methods: new Set(Object.keys(ops).map((m) => m.toUpperCase())),
+      })),
+    )
+    .catch(() => {
+      setTimeout(() => (routes = null), 5000)
+      return null
+    })
+  return routes
+}
+
 async function request(method, path, { params, body, form } = {}) {
+  const url = buildUrl(path, params)
+  const table = await loadRoutes()
+  const pathname = url.split('?')[0]
+  if (table && !table.some((r) => r.methods.has(method) && r.re.test(pathname))) throw new ApiError(404, 'Not Found')
   const headers = { Accept: 'application/json' }
   if (shopId) headers['X-Shop-Id'] = shopId
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   let res
   try {
-    res = await fetch(buildUrl(path, params), {
+    res = await fetch(url, {
       method,
       headers,
       body: form ?? (body !== undefined ? JSON.stringify(body) : undefined),
@@ -50,7 +75,7 @@ async function request(method, path, { params, body, form } = {}) {
   } catch {
     data = text
   }
-  if (!res.ok) throw new ApiError(res.status, data?.detail || res.statusText, data)
+  if (!res.ok) throw new ApiError(res.status, typeof data?.detail === 'string' ? data.detail : res.statusText, data)
   return data
 }
 

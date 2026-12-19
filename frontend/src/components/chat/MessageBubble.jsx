@@ -1,6 +1,6 @@
 import { AlertCircle, Check, CheckCheck, ExternalLink, FileText, Image, Loader2, MapPin, Mic, Phone, Send, Zap } from 'lucide-react'
 import { useT } from '../../i18n'
-import { formatDuration, formatLatency, formatTime, parseTs } from '../../lib/format'
+import { formatDuration, formatLatency, formatTime, isSafeHref, parseTs } from '../../lib/format'
 import { cx } from '../ui/cx'
 import RichText from './RichText'
 
@@ -60,7 +60,7 @@ function ReplyButtons({ rows, onAction, onRequest, disabled }) {
       {rows.map((row, r) => (
         <div key={r} className="flex gap-1.5">
           {row.map((b, i) => {
-            if (b.url) {
+            if (b.url && isSafeHref(b.url)) {
               return (
                 <a key={i} href={b.url} target="_blank" rel="noopener noreferrer" className={base}>
                   <span className="min-w-0 truncate">{b.text}</span>
@@ -90,7 +90,7 @@ function ReplyButtons({ rows, onAction, onRequest, disabled }) {
   )
 }
 
-export default function MessageBubble({ message, onAction, onRequest, disabled }) {
+export default function MessageBubble({ message, labels, onAction, onRequest, disabled }) {
   const { lang, t } = useT()
   const m = message.payload || message
   const mine = m.direction === 'in'
@@ -100,7 +100,7 @@ export default function MessageBubble({ message, onAction, onRequest, disabled }
     return (
       <div className="flex justify-center">
         <span className="rounded-full bg-ink/10 px-2.5 py-0.5 text-[11px] font-medium text-muted">
-          {t('demo.chat.tapped', { text: m.text || '' })}
+          {t('demo.chat.tapped', { text: m.text || labels?.[m.action] || m.action || '?' })}
         </span>
       </div>
     )
@@ -119,7 +119,7 @@ export default function MessageBubble({ message, onAction, onRequest, disabled }
           )}
         >
           {hasFile && <Attachment kind={m.kind} fileName={m.file_name} transcript={m.transcript} durationS={message.durationS} />}
-          {m.text && <RichText text={m.text} />}
+          {m.text && (mine ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <RichText text={m.text} />)}
           <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] text-muted">
             {m.channel === 'telegram' && <Send aria-label="Telegram" className="h-2.5 w-2.5" />}
             {!mine && m.latency_ms != null && <LatencyChip ms={m.latency_ms} timings={m.timings} />}

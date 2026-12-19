@@ -1,6 +1,7 @@
 import { CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { useT } from '../../i18n'
+import { uid } from '../../lib/api'
 import { cx } from './cx'
 
 const ToastContext = createContext(() => {})
@@ -14,7 +15,7 @@ export function ToastProvider({ children }) {
   const dismiss = useCallback((id) => setToasts((list) => list.filter((x) => x.id !== id)), [])
   const toast = useCallback(
     ({ title, body, tone = 'jade', ms = 3500 }) => {
-      const id = crypto.randomUUID()
+      const id = uid()
       setToasts((list) => [...list.slice(-3), { id, title, body, tone }])
       setTimeout(() => dismiss(id), ms)
     },

@@ -25,7 +25,8 @@ export default function DemoControls({ chat, jobs, disabled }) {
   const demoApi = files.error?.status !== 404
   const jobsApi = jobs.error?.status !== 404
 
-  const call = async (id, fn, okTitle) => {
+  // quiet404: the endpoint exists but this job type isn't registered yet, so just hide the control.
+  const call = async (id, fn, okTitle, quiet404 = false) => {
     setBusy(id)
     try {
       const res = await fn()
@@ -33,13 +34,13 @@ export default function DemoControls({ chat, jobs, disabled }) {
       return res
     } catch (err) {
       if (err.status === 404) setHidden((h) => ({ ...h, [id]: true }))
-      toast({ title: t('demo.controls.failed'), body: err.status ? `HTTP ${err.status}` : t('common.backendDown'), tone: 'chili' })
+      if (!(quiet404 && err.status === 404)) toast({ title: t('demo.controls.failed'), body: err.status ? `HTTP ${err.status}` : t('common.backendDown'), tone: 'chili' })
     } finally {
       setBusy(null)
     }
   }
 
-  const simulate = (id, jobType) => call(id, () => api.post('/jobs', { job_type: jobType }), t('demo.controls.queued', { job: jobType })).then(() => jobs.refetch())
+  const simulate = (id, jobType) => call(id, () => api.post('/jobs', { job_type: jobType }), t('demo.controls.queued', { job: jobType }), true).then(() => jobs.refetch())
 
   const newShop = async () => {
     const created = await call('new', () => api.post('/shops', {}), t('demo.controls.shopCreated'))

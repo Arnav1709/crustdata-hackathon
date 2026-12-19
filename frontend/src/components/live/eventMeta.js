@@ -11,8 +11,10 @@ const META = {
   'chat.message': {
     icon: (p) => (p.direction === 'in' ? MessageSquare : MessageSquareReply),
     tone: (p) => (p.direction === 'in' ? 'jade' : 'sky'),
-    line: (t, p) =>
-      p.direction === 'in'
+    line: (t, p, labels) =>
+      p.direction === 'in' && p.kind === 'callback'
+        ? t('demo.chat.tapped', { text: p.text || labels[p.action] || p.action || '?' })
+        : p.direction === 'in'
         ? t('demo.feed.chatIn', { text: clip(p.transcript || stripHtml(p.text) || p.file_name || t(`demo.chat.kind.${p.kind}`)) })
         : p.latency_ms != null
           ? t('demo.feed.chatOutLatency', { latency: formatLatency(p.latency_ms) })
@@ -44,9 +46,10 @@ const META = {
 
 const pick = (v, p) => (typeof v === 'function' ? v(p) : v)
 
-export function describeEvent(e, t) {
+// labels: buttonLabels(events), to name callback taps.
+export function describeEvent(e, t, labels = {}) {
   const m = META[e.type]
   const p = e.payload || {}
   if (!m) return { icon: Cog, tone: 'neutral', text: e.type }
-  return { icon: pick(m.icon, p), tone: pick(m.tone, p), text: m.line(t, p) }
+  return { icon: pick(m.icon, p), tone: pick(m.tone, p), text: m.line(t, p, labels) }
 }

@@ -5,7 +5,7 @@ import { useShop } from './useShop'
 
 // Fetch `path` and refetch (debounced) whenever one of `refreshOn` event types arrives.
 export function useLiveQuery(path, { params, refreshOn = [], debounceMs = 300 } = {}) {
-  const { shopId } = useShop()
+  const { shopId, ready } = useShop()
   const { connected } = useEventStream()
   const key = JSON.stringify([shopId, path, params || null])
   const [state, setState] = useState({ key: null, data: undefined, error: null })
@@ -13,7 +13,7 @@ export function useLiveQuery(path, { params, refreshOn = [], debounceMs = 300 } 
   const timer = useRef(null)
 
   useEffect(() => {
-    if (!path) return
+    if (!path || !ready) return
     let cancelled = false
     const [, p, prm] = JSON.parse(key)
     api
@@ -23,7 +23,7 @@ export function useLiveQuery(path, { params, refreshOn = [], debounceMs = 300 } 
     return () => {
       cancelled = true
     }
-  }, [key, path, tick])
+  }, [key, path, ready, tick])
 
   const refetch = useCallback(() => setTick((n) => n + 1), [])
 
@@ -33,11 +33,17 @@ export function useLiveQuery(path, { params, refreshOn = [], debounceMs = 300 } 
   })
   useEffect(() => () => clearTimeout(timer.current), [])
 
-  // Catch up on anything missed while the stream was down.
-  const wasConnected = useRef(connected)
+  // Catch up on anything missed while the stream was down (not on the first connect).
+  const lost = useRef(false)
+  const everConnected = useRef(false)
   useEffect(() => {
-    if (connected && !wasConnected.current) refetch()
-    wasConnected.current = connected
+    if (connected) {
+      if (lost.current) refetch()
+      lost.current = false
+      everConnected.current = true
+    } else if (everConnected.current) {
+      lost.current = true
+    }
   }, [connected, refetch])
 
   const fresh = state.key === key

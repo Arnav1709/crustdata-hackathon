@@ -1,8 +1,8 @@
 import { Fragment, useMemo } from 'react'
+import { isSafeHref } from '../../lib/format'
 
 // Telegram's HTML subset (b i u s code pre a); everything else is reduced to its text.
 const TAGS = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', U: 'u', INS: 'u', S: 's', DEL: 's', STRIKE: 's', CODE: 'code', PRE: 'pre', A: 'a', BR: 'br' }
-const SAFE_HREF = /^(https?:|tg:|upi:|mailto:|tel:)/i
 
 function toReact(node, key) {
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue
@@ -13,7 +13,7 @@ function toReact(node, key) {
   if (tag === 'br') return <br key={key} />
   if (tag === 'a') {
     const href = node.getAttribute('href') || ''
-    if (!SAFE_HREF.test(href)) return <Fragment key={key}>{children}</Fragment>
+    if (!isSafeHref(href)) return <Fragment key={key}>{children}</Fragment>
     return (
       <a key={key} href={href} target="_blank" rel="noopener noreferrer" className="font-semibold text-sky-strong underline underline-offset-2">
         {children}

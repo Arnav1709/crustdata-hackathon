@@ -32,12 +32,12 @@ export default function ShopForm({ shop, onSaved }) {
     e.preventDefault()
     setSaving(true)
     try {
-      await api.patch('/shop', Object.fromEntries(changed.map((f) => [f, form[f]])))
+      await api.patch('/shop', Object.fromEntries(changed.map((f) => [f, form[f] === '' ? null : form[f]])))
       toast({ title: t('settings.saved'), tone: 'jade' })
       refresh()
       onSaved?.()
     } catch (err) {
-      toast({ title: t('settings.saveFailed'), body: err.status ? `HTTP ${err.status}` : t('common.backendDown'), tone: 'chili' })
+      toast({ title: t('settings.saveFailed'), body: err.status ? err.message : t('common.backendDown'), tone: 'chili' })
     } finally {
       setSaving(false)
     }

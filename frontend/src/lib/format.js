@@ -51,6 +51,8 @@ export function relativeTime(value, lang = 'en', now = Date.now()) {
   return rtf.format(Math.round(s / 86400), 'day')
 }
 
+export const isSafeHref = (href) => /^(https?:|tg:|upi:|mailto:|tel:)/i.test(href || '')
+
 export function stripHtml(text) {
   if (!text) return ''
   return new DOMParser().parseFromString(`<body>${text}</body>`, 'text/html').body.textContent || ''

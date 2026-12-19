@@ -8,6 +8,7 @@ import Card from '../ui/Card'
 import EmptyState from '../ui/EmptyState'
 import Skeleton from '../ui/Skeleton'
 import { cx } from '../ui/cx'
+import { buttonLabels } from '../chat/useChat'
 import { describeEvent } from './eventMeta'
 
 const ICON_BG = { jade: 'bg-jade', chili: 'bg-chili', marigold: 'bg-marigold', violet: 'bg-violet', sky: 'bg-sky', neutral: 'bg-surface-2' }
@@ -31,6 +32,7 @@ export default function ActivityFeed({ className }) {
     .filter((e) => e?.id != null && !seen.has(e.id) && seen.add(e.id))
     .sort((a, b) => b.id - a.id)
     .slice(0, MAX)
+  const labels = buttonLabels(events)
 
   return (
     <Card title={t('demo.feed.title')} icon={Activity} className={className} bodyClassName="flex min-h-0 flex-col">
@@ -45,7 +47,7 @@ export default function ActivityFeed({ className }) {
       ) : (
         <ol className="min-h-0 flex-1 overflow-y-auto px-2 py-2" aria-live="polite" aria-relevant="additions">
           {events.map((e) => {
-            const { icon: Icon, tone, text } = describeEvent(e, t)
+            const { icon: Icon, tone, text } = describeEvent(e, t, labels)
             return (
               <li key={e.id} className={cx('flex items-start gap-2.5 rounded-control px-2 py-1.5', e.fresh && 'animate-pop-in')}>
                 <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md border-1.5', ICON_BG[tone] || ICON_BG.neutral, tone !== 'neutral' && 'text-on-fill')}>

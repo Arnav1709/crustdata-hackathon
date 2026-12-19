@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useEvents } from '../../hooks/useEventStream'
 import { useLiveQuery } from '../../hooks/useLiveQuery'
-import { api } from '../../lib/api'
+import { api, uid } from '../../lib/api'
 import { useToast } from '../ui/Toast'
 import { useT } from '../../i18n'
 
@@ -56,7 +56,7 @@ export function useChat() {
     [merge, toast, t],
   )
 
-  const temp = (fields) => ({ id: `tmp-${crypto.randomUUID()}`, direction: 'in', ...fields })
+  const temp = (fields) => ({ id: `tmp-${uid()}`, direction: 'in', ...fields })
 
   return {
     messages,
@@ -77,6 +77,13 @@ export function useChat() {
         temp({ kind: kindOf(file.name), file_name: file.name }),
       ),
   }
+}
+
+// action id → button text, from every bot message that offered it (callback echoes carry no label).
+export function buttonLabels(events) {
+  const labels = {}
+  for (const e of events) for (const row of e?.payload?.buttons || []) for (const b of row) if (b.action) labels[b.action] = b.text
+  return labels
 }
 
 export function kindOf(name = '') {

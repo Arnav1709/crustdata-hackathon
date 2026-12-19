@@ -5,11 +5,12 @@ import { useShop } from './useShop'
 const EventStreamContext = createContext({ connected: false, subscribe: () => () => {} })
 
 export function EventStreamProvider({ children }) {
-  const { shopId } = useShop()
+  const { shopId, ready } = useShop()
   const [connected, setConnected] = useState(false)
   const listeners = useRef(new Set())
 
   useEffect(() => {
+    if (!ready) return
     let source
     let retry
     let delay = 1000
@@ -46,7 +47,7 @@ export function EventStreamProvider({ children }) {
       source?.close()
       setConnected(false)
     }
-  }, [shopId])
+  }, [shopId, ready])
 
   const value = useMemo(
     () => ({

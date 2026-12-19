@@ -7,6 +7,7 @@ import Skeleton from '../ui/Skeleton'
 import { cx } from '../ui/cx'
 import Composer from './Composer'
 import MessageBubble, { TypingBubble } from './MessageBubble'
+import { buttonLabels } from './useChat'
 
 const SUGGESTIONS = ['s1', 's2', 's3', 's4']
 
@@ -17,6 +18,7 @@ export default function ChatPanel({ chat, disabled, className }) {
   const [hint, setHint] = useState(null)
   const [dragging, setDragging] = useState(false)
   const all = [...chat.messages, ...chat.temps]
+  const labels = buttonLabels(chat.messages)
   const lastLatency = [...chat.messages].reverse().find((m) => m.payload?.direction === 'out' && m.payload?.latency_ms != null)?.payload.latency_ms
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export default function ChatPanel({ chat, disabled, className }) {
         ) : !all.length ? (
           <EmptyState icon={MessageCircleDashed} title={t('demo.chat.emptyTitle')} body={t('demo.chat.emptyBody')} compact className="my-auto" />
         ) : (
-          all.map((m) => <MessageBubble key={m.id} message={m} onAction={(a) => chat.sendAction(a).catch(() => {})} onRequest={onRequest} disabled={disabled} />)
+          all.map((m) => <MessageBubble key={m.id} message={m} labels={labels} onAction={(a) => chat.sendAction(a).catch(() => {})} onRequest={onRequest} disabled={disabled} />)
         )}
         {chat.typing && <TypingBubble />}
       </div>
