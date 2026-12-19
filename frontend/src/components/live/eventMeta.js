@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Bell, Building2, CloudSun, Cog, FileCheck2, FileText, FileWarning, LineChart, MessageSquare,
+  AlertTriangle, Bell, Building2, CloudSun, Cog, FileCheck2, FileText, FileWarning, FileX2, LineChart, MessageSquare,
   MessageSquareReply, PackagePlus, PackageMinus, PackageCheck, ReceiptText, Search, Store,
 } from 'lucide-react'
 import { formatLatency, stripHtml } from '../../lib/format'
@@ -30,13 +30,20 @@ const META = {
   'upload.parsed': { icon: FileText, tone: 'violet', line: (t, p) => t('demo.feed.uploadParsed', { file: p.filename }) },
   'upload.confirmed': { icon: FileCheck2, tone: 'jade', line: (t, p) => t('demo.feed.uploadConfirmed', { file: p.filename }) },
   'upload.duplicate': { icon: FileWarning, tone: 'marigold', line: (t, p) => t('demo.feed.uploadDuplicate', { file: p.filename }) },
+  'upload.progress': { icon: FileText, tone: 'violet', line: (t, p) => t('demo.feed.uploadProgress', { file: p.filename, done: p.done, total: p.total }) },
+  'upload.cancelled': { icon: FileX2, tone: 'neutral', line: (t, p) => t('demo.feed.uploadCancelled', { file: p.filename }) },
   'forecast.updated': { icon: LineChart, tone: 'violet', line: (t, p) => t('demo.feed.forecast', { n: p.product_ids?.length ?? '—' }) },
   'alert.raised': { icon: (p) => (p.kind === 'morning' ? Bell : AlertTriangle), tone: (p) => (p.kind === 'morning' ? 'sky' : 'chili'), line: (t, p) => clip(stripHtml(p.text)) || t('demo.feed.alert') },
   'signal.created': { icon: CloudSun, tone: 'violet', line: (t, p) => t('demo.feed.signal', { title: p.title, x: p.multiplier }) },
   'vendor.search': {
     icon: Search,
     tone: 'sky',
-    line: (t, p) => (p.status === 'done' ? t('demo.feed.vendorsDone', { n: p.count ?? 0 }) : t('demo.feed.vendorsStarted')),
+    line: (t, p) =>
+      p.status === 'done'
+        ? t('demo.feed.vendorsDone', { n: p.count ?? 0 })
+        : p.status === 'found'
+          ? t('demo.feed.vendorFound', { name: p.name })
+          : t('demo.feed.vendorsStarted'),
   },
   'quote.updated': { icon: ReceiptText, tone: 'marigold', line: (t, p) => t('demo.feed.quote', { id: p.quote_id, status: t(`demo.quoteStatus.${p.status}`) }) },
   'crustdata.call': { icon: Building2, tone: 'violet', line: (t, p) => t('demo.feed.crustdata', { path: p.path, ms: p.ms, status: p.status }) },
