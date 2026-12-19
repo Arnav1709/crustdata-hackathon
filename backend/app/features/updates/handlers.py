@@ -10,7 +10,7 @@ from app import llm
 from app.agent.registry import action, expect, handler
 from app.agent.types import Ctx, Reply
 from app.config import settings
-from app.features.updates import parse, service
+from app.features.updates import orders, parse, service
 from app.matching import match_product
 from app.models import Product, Shop
 
@@ -76,7 +76,9 @@ def _catalog(shop: Shop) -> list[str]:
 
 def _apply(ctx: Ctx, parsed: dict, source: str) -> list[Reply]:
     started = time.perf_counter()
-    if parsed["intent"] == "question":
+    if parsed["intent"] in parse.ORDER_INTENTS:
+        replies = orders.handle(ctx, parsed["intent"], parsed.get("vendor_name"))
+    elif parsed["intent"] == "question":
         replies = service.answer(ctx, parsed["question"], source)
     else:
         replies = service.handle_update(ctx, parsed["items"], source)
@@ -106,10 +108,11 @@ def voice(ctx: Ctx) -> list[Reply] | None:
     ctx.inbound.text = transcript
     if parse.is_help(transcript):
         return None
-    started = time.perf_counter()
-    parsed = _llm_parse(ctx, transcript, catalog)
-    ctx.timings["llm"] = _ms(started)
-    parsed = parsed or parse.rule_parse(transcript)
+    parsed = parse.order_intent(transcript)  # rule-detected order commands skip the LLM
+    if parsed is None:
+        started = time.perf_counter()
+        parsed = _llm_parse(ctx, transcript, catalog) or parse.rule_parse(transcript)
+        ctx.timings["llm"] = _ms(started)
     ctx.db.expire_all()  # rows loaded before the network calls may be stale now
     replies = _apply(ctx, parsed, "voice") if parsed and parsed["intent"] != "other" else None
     if replies is None:
@@ -175,3 +178,14 @@ def pick(ctx: Ctx, args: list[str]) -> list[Reply]:
         return [Reply(ctx.t("That question has expired.", "यह सवाल अब पुराना हो गया है।"))]
     product = None if choice == "skip" else ctx.owned(Product, choice)
     return service.resolve(ctx, data, product)
+
+
+@action("updates.order")
+def order(ctx: Ctx, args: list[str]) -> list[Reply]:
+    """updates.order:<question id>:<vendor id|yes|no>; a button of an older question is expired."""
+    state = ctx.shop.chat_state or {}
+    data = (state.get("data") or {}) if state.get("expect") == orders.EXPECT else {}
+    qid, choice = (args + ["", ""])[:2]
+    if not data or qid != data.get("id"):
+        return [Reply(ctx.t("That question has expired.", "यह सवाल अब पुराना हो गया है।"))]
+    return orders.answer(ctx, data, choice)
