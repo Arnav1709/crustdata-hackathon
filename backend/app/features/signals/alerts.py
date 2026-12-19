@@ -175,7 +175,7 @@ def stockout_alert(db: Session, shop: Shop, product: Product, day: date) -> bool
     lines = [head]
     why = reasons(db, shop, product, day)
     if why:
-        lines.append(tr(shop, "Why: ", "कारण: ") + "; ".join(why) + ".")
+        lines.append(tr(shop, "Why: {}.", "कारण: {}।").format("; ".join(why)))
     order = suggested_order(db, product, day)
     if order:
         unit = html.escape(product.unit)
