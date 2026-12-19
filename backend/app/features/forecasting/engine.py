@@ -13,6 +13,7 @@ MIN_HISTORY = 14
 HW_MIN_HISTORY = 28
 MA_WINDOW = 28
 PROFILE_WINDOW = 56
+SWITCH_MARGIN = 0.10  # fixed up front: noisy selection windows otherwise beat MA by luck
 SHRINK = 4  # pseudo-observations per weekday pulling a thin own profile to the category's
 Z80 = 1.2816  # two-sided 80 % band for the no-backtest fallback
 
@@ -114,7 +115,8 @@ def _split(series: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def choose_model(train: np.ndarray, prior=None) -> str:
-    """Lowest WAPE on the last HOLDOUT days of `train`; MA if that window is short or empty."""
+    """MA unless another model's WAPE on the last HOLDOUT days of `train` is at least
+    SWITCH_MARGIN lower (relative); MA if that window is short or empty."""
     if len(train) < MIN_HISTORY:
         return "moving_avg"
     inner, val = _split(train)
@@ -126,8 +128,8 @@ def choose_model(train: np.ndarray, prior=None) -> str:
             continue
     if scores.get("moving_avg") is None:
         return "moving_avg"
-    scored = {name: score for name, score in scores.items() if score is not None}
-    return min(scored, key=lambda name: (scored[name], name != "moving_avg"))
+    best = min(scores, key=lambda name: scores[name])
+    return best if scores[best] <= scores["moving_avg"] * (1 - SWITCH_MARGIN) else "moving_avg"
 
 
 def fit_series(series: np.ndarray, prior=None) -> Fit:

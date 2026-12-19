@@ -115,3 +115,15 @@ def test_ensemble_is_the_mean_of_its_parts():
     parts.append(engine.holt_winters(long, 7))
     assert np.allclose(engine.ensemble(long, 7), np.mean(parts, axis=0))
     assert {"weekday_level", "ensemble"} <= set(engine.candidates_for(14))
+
+
+@pytest.mark.parametrize("challenger, expect", [(8.1, "moving_avg"), (8.3, "challenger")])
+def test_switching_from_moving_average_needs_a_10_percent_margin(monkeypatch, challenger, expect):
+    # Selection window actuals are 10/day: MA (8) has WAPE 0.20; 8.1 → 0.19 (5 % better),
+    # 8.3 → 0.17 (15 % better).
+    monkeypatch.setitem(engine.CANDIDATES, "moving_avg", lambda t, h, p=None: np.full(h, 8.0))
+    monkeypatch.setitem(
+        engine.CANDIDATES, "challenger", lambda t, h, p=None: np.full(h, challenger)
+    )
+    monkeypatch.setattr(engine, "candidates_for", lambda n: ["moving_avg", "challenger"])
+    assert engine.choose_model(np.full(40, 10.0)) == expect
