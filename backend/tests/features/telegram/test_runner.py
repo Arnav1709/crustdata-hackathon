@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import threading
@@ -238,6 +239,43 @@ async def test_sender_sends_telegram_replies_fast(respx_mock, make_runner, db, s
     assert (times[0] - committed) * 1000 < 300
 
 
+def multipart(call) -> dict[str, str]:
+    """Form fields of a multipart request (the photo part excluded)."""
+    body = call.request.content.decode("latin-1")
+    fields = {}
+    for part in body.split("--" + call.request.headers["content-type"].split("boundary=")[1]):
+        head, _, value = part.partition("\r\n\r\n")
+        if 'name="' in head and "filename=" not in head:
+            fields[head.split('name="')[1].split('"')[0]] = value.rstrip("\r\n")
+    return fields
+
+
+@pytest.mark.anyio
+async def test_image_reply_sent_as_photo_with_caption_and_fallbacks(respx_mock, make_runner):
+    png = b"\x89PNG\r\n\x1a\nfake"
+    image = "data:image/png;base64," + base64.b64encode(png).decode()
+    rejected = httpx.Response(
+        400, json={"ok": False, "error_code": 400, "description": "Bad Request: BUTTON_URL_INVALID"}
+    )
+    photo = respx_mock.post(f"{API}/sendPhoto").mock(side_effect=[rejected, ok(), ok()])
+    send = respx_mock.post(f"{API}/sendMessage").mock(return_value=ok())
+    r = make_runner()
+    button = {"text": "See forecast", "url": "http://localhost:5173/forecasts?shop=1"}
+    await r.send_photo("42", {"text": "<b>Ready</b>", "buttons": [[button]], "image": image})
+    assert len(photo.calls) == 2 and not send.calls
+    retry = multipart(photo.calls[1])
+    assert retry["chat_id"] == "42" and retry["parse_mode"] == "HTML"
+    assert (
+        retry["caption"] == "<b>Ready</b>\n\nSee forecast: http://localhost:5173/forecasts?shop=1"
+    )
+    assert json.loads(retry["reply_markup"]) == {"remove_keyboard": True}
+    assert png in photo.calls[1].request.content
+
+    long = {"text": "x" * 1500, "buttons": [], "image": image}
+    await r.send_photo("42", long)
+    assert "caption" not in multipart(photo.calls[2]) and sent(send)[0]["text"] == "x" * 1500
+
+
 @pytest.mark.anyio
 async def test_unpersisted_apology_uses_payload_chat_id(respx_mock, make_runner):
     send = respx_mock.post(f"{API}/sendMessage").mock(return_value=ok())
@@ -372,7 +410,7 @@ async def test_start_update_to_onboarding_reply_end_to_end(respx_mock, make_runn
         await asyncio.sleep(0.005)
     await settle(r)
     task.cancel()
-    params = sent(send)[0]
-    assert params["chat_id"] == "42" and "नमस्ते" in params["text"]
-    assert params["reply_markup"]["keyboard"][0][0]["request_contact"] is True
+    welcome, language = sent(send)
+    assert welcome["chat_id"] == "42" and "नमस्ते" in welcome["text"]
+    assert language["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "onb.lang:hi"
     print(f"/start -> sendMessage (real core): {(times[0] - received) * 1000:.1f} ms")

@@ -1,5 +1,7 @@
 """Telegram update → Inbound, and outbound chat.message payload → sendMessage params."""
 
+import base64
+import binascii
 import html
 import logging
 import mimetypes
@@ -12,6 +14,8 @@ log = logging.getLogger(__name__)
 
 CALLBACK_DATA_MAX = 64
 TEXT_MAX = 4096
+CAPTION_MAX = 1024
+PNG_DATA_URI = "data:image/png;base64,"
 _TAG = re.compile(r"<[^>]+>")
 
 
@@ -97,6 +101,23 @@ def message_params(chat_id: str, payload: dict, *, html_mode: bool = True) -> di
     if html_mode:
         params["parse_mode"] = "HTML"
     return params
+
+
+def photo_params(chat_id: str, payload: dict) -> dict:
+    params = {"chat_id": chat_id, "reply_markup": reply_markup(payload.get("buttons") or [])}
+    if text := payload.get("text"):
+        params.update(caption=text, parse_mode="HTML")
+    return params
+
+
+def image_bytes(image: str | None) -> bytes | None:
+    """PNG bytes from the outbox's data URI, or None."""
+    if not (image or "").startswith(PNG_DATA_URI):
+        return None
+    try:
+        return base64.b64decode(image[len(PNG_DATA_URI) :], validate=True)
+    except (binascii.Error, ValueError):
+        return None
 
 
 def reply_markup(rows: list[list[dict]]) -> dict:

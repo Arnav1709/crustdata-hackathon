@@ -9,6 +9,9 @@ export class ApiError extends Error {
   }
 }
 
+// `?shop=<id>` (the bot's "See detailed forecast" link) selects that shop.
+const linkedShop = new URLSearchParams(window.location.search).get('shop')
+if (/^\d+$/.test(linkedShop || '')) localStorage.setItem(SHOP_KEY, linkedShop)
 let shopId = localStorage.getItem(SHOP_KEY) || ''
 
 export const uid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`

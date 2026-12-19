@@ -1,6 +1,7 @@
 """Telegram Bot API over httpx. Calls never raise and never log the token."""
 
 import asyncio
+import json
 import logging
 import re
 
@@ -25,16 +26,29 @@ class Bot:
         self.http = http
 
     async def call(
-        self, method: str, params: dict | None = None, *, timeout: float = 10.0, attempts: int = 3
+        self,
+        method: str,
+        params: dict | None = None,
+        *,
+        timeout: float = 10.0,
+        attempts: int = 3,
+        files: dict | None = None,
     ) -> dict:
         """Telegram's response body; network failures become {"ok": False, "description": ...}.
 
-        A 429 waits retry_after and tries again, up to `attempts` calls in total."""
+        A 429 waits retry_after and tries again, up to `attempts` calls in total.
+        `files` switches to multipart, where nested params travel as JSON strings."""
         url = f"{API_URL}/bot{self._token}/{method}"
+        params = params or {}
+        if files:
+            form = {k: v if isinstance(v, str) else json.dumps(v) for k, v in params.items()}
         body: dict = {}
         for attempt in range(attempts):
             try:
-                resp = await self.http.post(url, json=params or {}, timeout=timeout)
+                if files:
+                    resp = await self.http.post(url, data=form, files=files, timeout=timeout)
+                else:
+                    resp = await self.http.post(url, json=params, timeout=timeout)
                 body = resp.json()
             except (httpx.HTTPError, ValueError) as exc:
                 log.warning("telegram %s failed: %s", method, type(exc).__name__)

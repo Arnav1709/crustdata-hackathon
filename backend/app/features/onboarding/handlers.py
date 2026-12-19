@@ -1,4 +1,8 @@
-"""Onboarding on both channels: phone → name → type → location → language → step "stock"."""
+"""Onboarding on both channels: welcome → language → shop type → name + city → step "stock".
+
+Ingest then moves the shop through "sales" to "done"; the forecasting feature sends the first
+forecast graph when meta["forecast_graph"] is "pending".
+"""
 
 import hmac
 import html
@@ -14,44 +18,69 @@ from app.events import emit
 from app.features.onboarding import geo
 from app.models import Product, Shop
 
-STEPS = ["phone", "name", "type", "location", "language"]
+FRESH = {"phone", "name"}  # where core (new Telegram chat) and POST /api/shops start a shop
+STEPS = ["language", "type", "location"]
 ALL_KINDS = {"command", "text", "voice", "audio", "document", "photo", "contact", "location"}
 SHOP_TYPES = {
-    "pharmacy": ("Medical / pharmacy", "मेडिकल स्टोर"),
+    "pharmacy": ("Medicine / pharmacy", "दवा / मेडिकल"),
     "kirana": ("Kirana", "किराना"),
-    "general": ("General store", "जनरल स्टोर"),
+    "electrical": ("Electrical", "इलेक्ट्रिकल"),
+    "shoes": ("Shoes", "जूते-चप्पल"),
+    "clothing": ("Clothing", "कपड़े"),
+    "hardware": ("Hardware", "हार्डवेयर"),
+    "other": ("Other", "अन्य"),
 }
 TYPE_WORDS = {
     "pharmacy": ("pharma", "medical", "chemist", "medicine", "dawa", "मेडिकल", "दवा", "फार्मेसी"),
     "kirana": ("kirana", "grocery", "किराना"),
-    "general": ("general", "जनरल"),
+    "electrical": ("electric", "इलेक्ट्रिक", "बिजली"),
+    "shoes": ("shoe", "footwear", "जूत", "चप्पल"),
+    "clothing": ("cloth", "garment", "कपड़", "कपडे"),
+    "hardware": ("hardware", "हार्डवेयर"),
+    "other": ("other", "अन्य", "general", "जनरल"),
 }
 LANG_WORDS = {
     "hi": ("hi", "hindi", "हिंदी", "हिन्दी"),
     "en": ("en", "english", "अंग्रेज़ी", "अंग्रेजी", "इंग्लिश"),
 }
+NAME_CITY = re.compile(r"\s*(?:,|\n|\s-\s|\s+in\s+|\s+में\s+)\s*", re.IGNORECASE)
 
 WELCOME = (
-    "Namaste! I'm StockSense, your stock assistant. Let's set up your shop in a minute.",
-    "नमस्ते! मैं StockSense हूँ, आपका स्टॉक सहायक। एक मिनट में आपकी दुकान सेट करते हैं।",
+    "Namaste! I'm <b>StockSense</b>, your shop's stock assistant.\n"
+    "• Send your stock list and sales; I keep count for you.\n"
+    "• I forecast the next 2 weeks and warn you before items run out.\n"
+    "• I find vendors with prices and get the order ready on WhatsApp.\n"
+    "Setup takes about 2 minutes.",
+    "नमस्ते! मैं <b>StockSense</b> हूँ, आपकी दुकान का स्टॉक सहायक।\n"
+    "• स्टॉक लिस्ट और बिक्री भेजिए, हिसाब मैं रखूँगा।\n"
+    "• अगले 2 हफ़्ते का अनुमान लगाकर सामान खत्म होने से पहले बताऊँगा।\n"
+    "• दाम के साथ विक्रेता ढूँढकर WhatsApp पर ऑर्डर तैयार करूँगा।\n"
+    "सेटअप में करीब 2 मिनट लगेंगे।",
 )
+BACK = ("Welcome back!", "फिर से स्वागत है!")
 STOCK_PROMPT = (
-    "All set, <b>{name}</b>! Now send your current stock list: a PDF, an Excel/CSV file or "
-    "photos of your stock register.",
-    "हो गया, <b>{name}</b>! अब अपनी मौजूदा स्टॉक लिस्ट भेजें: PDF, Excel/CSV फ़ाइल या स्टॉक "
-    "रजिस्टर की फ़ोटो।",
+    "✅ <b>{name}</b> is set up!\n\nNow send your current <b>stock list</b> as a PDF "
+    "(item name + quantity in stock). An Excel file or photos also work.",
+    "✅ <b>{name}</b> सेट हो गई!\n\nअब अपनी मौजूदा <b>स्टॉक लिस्ट</b> PDF में भेजें "
+    "(सामान का नाम + कितना स्टॉक है)। Excel फ़ाइल या फ़ोटो भी चलेगी।",
+)
+SALES_PROMPT = (
+    "Now send 2–3 months of <b>sales</b>: an export from your billing app (PDF or Excel), "
+    "or up to 15 photos of your sales register.",
+    "अब 2–3 महीने की <b>बिक्री</b> भेजें: बिलिंग ऐप का एक्सपोर्ट (PDF या Excel), "
+    "या बिक्री रजिस्टर की 15 तक फ़ोटो।",
 )
 HELP_HINT = ("Send /help to see what I can do.", "मैं क्या कर सकता हूँ, यह देखने के लिए /help भेजें।")
 EXPIRED = ("That button has expired.", "यह बटन अब काम नहीं करता।")
 
 
 def both(en: str, hi: str) -> str:
-    """Before the language step the shop's language is unknown, so prompts carry both."""
-    return f"{hi}\n<i>{en}</i>"
+    """Before the language is picked the shop's language is unknown, so text carries both."""
+    return f"{hi}\n\n<i>{en}</i>"
 
 
 def _say(ctx: Ctx, en: str, hi: str) -> str:
-    return both(en, hi) if ctx.shop.onboarding_step in STEPS else ctx.t(en, hi)
+    return both(en, hi) if ctx.shop.onboarding_step in FRESH | {"language"} else ctx.t(en, hi)
 
 
 def _name(ctx: Ctx) -> str:
@@ -62,64 +91,43 @@ def _updated(ctx: Ctx, *fields: str) -> None:
     emit(ctx.db, ctx.shop.id, "shop.updated", {"fields": sorted(fields)})
 
 
-def parse_phone(text: str | None) -> str | None:
-    """E.164 for Indian mobile numbers typed any common way, or any number with a leading +."""
-    text = (text or "").strip()
-    if re.search(r"[^\d\s+\-().]", text):
-        return None
-    digits = re.sub(r"\D", "", text)
-    if len(digits) == 10 and digits[0] in "6789":
-        return "+91" + digits
-    if len(digits) == 11 and digits.startswith("0") and digits[1] in "6789":
-        return "+91" + digits[1:]
-    if len(digits) == 12 and digits.startswith("91") and digits[2] in "6789":
-        return "+" + digits
-    if text.startswith("+") and 8 <= len(digits) <= 15:
-        return "+" + digits
-    return None
-
-
 def _missing(shop: Shop, step: str) -> bool:
     return {
-        "phone": not shop.phone,
-        "name": not shop.name,
-        "type": not shop.shop_type,
-        "location": shop.lat is None and not shop.city,
         "language": True,  # always asked: the default "hi" may not be the owner's choice
+        "type": not shop.shop_type,
+        "location": not (shop.name and shop.city),
     }[step]
 
 
 def _prompt(ctx: Ctx, step: str, data: dict) -> Reply:
-    if step == "phone":
-        if ctx.inbound.channel == "web":
-            text = both("Please type your mobile number.", "अपना मोबाइल नंबर लिखकर भेजें।")
-        else:
-            text = both(
-                "Tap the button below to share your phone number.",
-                "नीचे बटन दबाकर अपना फ़ोन नंबर भेजें।",
-            )
-        return Reply(text, [[Button("📱 नंबर भेजें / Share number", request="contact")]])
-    if step == "name":
-        return Reply(both("What is your shop's name?", "आपकी दुकान का नाम क्या है?"))
+    if step == "language":
+        buttons = [[Button("हिंदी", action="onb.lang:hi"), Button("English", action="onb.lang:en")]]
+        return Reply(both("Which language should I use?", "आप किस भाषा में बात करेंगे?"), buttons)
     if step == "type":
-        rows = [
-            [Button(f"{hi} / {en}", action=f"onb.type:{k}")] for k, (en, hi) in SHOP_TYPES.items()
-        ]
-        return Reply(both("What kind of shop is it?", "आपकी दुकान किस तरह की है?"), rows)
-    if step == "location":
-        if data.get("coords"):
-            return Reply(
-                both("Got the location. Which city is this?", "लोकेशन मिल गई। यह कौन सा शहर है?")
-            )
+        kinds = [Button(ctx.t(*label), action=f"onb.type:{k}") for k, label in SHOP_TYPES.items()]
+        rows = [kinds[i : i + 2] for i in range(0, len(kinds), 2)]
+        return Reply(ctx.t("What kind of shop do you have?", "आपकी दुकान किस चीज़ की है?"), rows)
+    if data.get("name"):
+        name = html.escape(data["name"])
+        return Reply(ctx.t(f"Which city is <b>{name}</b> in?", f"<b>{name}</b> किस शहर में है?"))
+    location = [[Button(ctx.t("📍 Share location", "📍 लोकेशन भेजें"), request="location")]]
+    if data.get("coords"):
         return Reply(
-            both(
-                "Where is your shop? Share your location or type your city.",
-                "आपकी दुकान कहाँ है? लोकेशन भेजें या शहर का नाम लिखें।",
-            ),
-            [[Button("📍 लोकेशन भेजें / Share location", request="location")]],
+            ctx.t(
+                "Got the location. Now send the shop's name and city, like: "
+                "<i>Sharma Medical, Nagpur</i>",
+                "लोकेशन मिल गई। अब दुकान का नाम और शहर भेजें, जैसे: <i>शर्मा मेडिकल, नागपुर</i>",
+            )
         )
-    buttons = [[Button("हिंदी", action="onb.lang:hi"), Button("English", action="onb.lang:en")]]
-    return Reply(both("Which language should I reply in?", "मैं किस भाषा में जवाब दूँ?"), buttons)
+    return Reply(
+        ctx.t(
+            "Send your shop's name and city in one message, like: <i>Sharma Medical, Nagpur</i>\n"
+            "You can also share your location first.",
+            "दुकान का नाम और शहर एक मैसेज में भेजें, जैसे: <i>शर्मा मेडिकल, नागपुर</i>\n"
+            "चाहें तो पहले लोकेशन भी भेज सकते हैं।",
+        ),
+        location,
+    )
 
 
 def _ask(ctx: Ctx, step: str, data: dict | None = None, note: str | None = None) -> list[Reply]:
@@ -134,33 +142,46 @@ def _ask(ctx: Ctx, step: str, data: dict | None = None, note: str | None = None)
     return [reply]
 
 
-def _advance(ctx: Ctx, after: str | None, note: str | None = None) -> list[Reply]:
-    """Asks the first unanswered step after `after`; past the last one, moves to "stock"."""
-    start = STEPS.index(after) + 1 if after else 0
-    for step in STEPS[start:]:
-        if _missing(ctx.shop, step):
-            return _ask(ctx, step, note=note)
-    ctx.shop.onboarding_step = "stock"
+def _finish(ctx: Ctx) -> list[Reply]:
+    """Hands over to ingest (stock list, then sales); alerts stay off until daily sales start."""
+    shop = ctx.shop
+    shop.onboarding_step = "stock"
+    shop.meta = {**(shop.meta or {}), "alerts_enabled": False, "forecast_graph": "pending"}
     ctx.clear_expect()
     _updated(ctx, "onboarding_step")
-    text = ctx.t(*STOCK_PROMPT).format(name=_name(ctx))
-    return [Reply(f"{note}\n\n{text}" if note else text)]
+    return [Reply(ctx.t(*STOCK_PROMPT).format(name=_name(ctx)))]
 
 
-def _resume(ctx: Ctx, en: str, hi: str) -> list[Reply]:
-    """Greets with (en, hi) and continues wherever this shop's onboarding is."""
-    note = _say(ctx, en, hi)
+def _advance(ctx: Ctx, after: str) -> list[Reply]:
+    """Asks the first unanswered step after `after`; past the last one, moves to "stock"."""
+    for step in STEPS[STEPS.index(after) + 1 :]:
+        if _missing(ctx.shop, step):
+            return _ask(ctx, step)
+    return _finish(ctx)
+
+
+def _start(ctx: Ctx) -> list[Reply]:
+    return [Reply(both(*WELCOME)), *_ask(ctx, "language")]
+
+
+def _resume(ctx: Ctx, en: str = BACK[0], hi: str = BACK[1]) -> list[Reply]:
+    """Continues wherever this shop's onboarding is; a fresh shop gets the welcome."""
     step = ctx.shop.onboarding_step
+    if step in FRESH:
+        return _start(ctx)
+    note = _say(ctx, en, hi)
     if step in STEPS:
-        return _advance(ctx, None, note)
+        return _ask(ctx, step, note=note)
     if step == "stock":
         return [Reply(f"{note}\n\n{ctx.t(*STOCK_PROMPT).format(name=_name(ctx))}")]
+    if step == "sales":
+        return [Reply(f"{note}\n\n{ctx.t(*SALES_PROMPT)}")]
     return [Reply(f"{note}\n\n{ctx.t(*HELP_HINT)}")]
 
 
 def _disposable(ctx: Ctx, shop: Shop) -> bool:
-    """A shop core created for a new chat that never got past the first question."""
-    if shop.is_demo or shop.phone or shop.name or shop.onboarding_step != "phone":
+    """A shop core created for a new chat that never got as far as a name."""
+    if shop.is_demo or shop.phone or shop.name:
         return False
     products = select(func.count()).select_from(Product).where(Product.shop_id == shop.id)
     return not ctx.db.scalar(products)
@@ -210,52 +231,37 @@ def onboarding(ctx: Ctx) -> list[Reply] | None:
         arg = ((inbound.text or "").split()[1:2] or [""])[0]
         if arg.startswith("demo") and (linked := _link_demo(ctx, arg)) is not None:
             return linked
-        return _resume(ctx, *WELCOME)
-    if inbound.kind == "command" or ctx.shop.onboarding_step not in STEPS:
-        return None
-    return _advance(ctx, None, both(*WELCOME))
-
-
-def _answer_phone(ctx: Ctx, data: dict) -> list[Reply]:
-    inbound, shop = ctx.inbound, ctx.shop
-    if inbound.channel == "telegram" and not (inbound.kind == "contact" and inbound.phone):
-        # Only a shared own contact proves ownership; a typed number could squat someone's shop.
-        note = both(
-            "Please tap the button to share your own number.", "कृपया बटन दबाकर अपना ही नंबर भेजें।"
-        )
-        return _ask(ctx, "phone", note=note)
-    if inbound.kind == "contact":
-        phone = parse_phone(inbound.phone if inbound.phone.startswith("+") else "+" + inbound.phone)
-    else:
-        phone = parse_phone(inbound.text) if inbound.kind == "text" else None
-    if phone is None:
-        note = both("That doesn't look like a mobile number.", "यह मोबाइल नंबर नहीं लगता।")
-        return _ask(ctx, "phone", note=note)
-    other = ctx.db.scalar(select(Shop).where(Shop.phone == phone, Shop.id != shop.id))
-    if other is not None:
-        if inbound.channel == "telegram":
-            name = html.escape(other.name or "")
-            return _move_chat(
-                ctx,
-                other,
-                f"Welcome back! Linked to <b>{name}</b>.",
-                f"फिर से स्वागत है! <b>{name}</b> से जुड़ गए।",
+        replies = _resume(ctx)
+        if (
+            arg == "onboard"
+            and inbound.channel == "telegram"
+            and ctx.shop.onboarding_step
+            in (
+                "stock",
+                "sales",
+                "done",
             )
-        note = both("This number belongs to another shop.", "यह नंबर किसी और दुकान का है।")
-        return _ask(ctx, "phone", note=note)
-    shop.phone = phone
-    _updated(ctx, "phone")
-    return _advance(ctx, "phone")
+        ):
+            # The landing page link from a chat that already has a shop: offer a fresh one.
+            button = Button(ctx.t("➕ Set up a new shop", "➕ नई दुकान सेट करें"), action="onb.new")
+            replies[-1].buttons = [[button]]
+        return replies
+    if inbound.kind == "command" or ctx.shop.onboarding_step not in FRESH | set(STEPS):
+        return None
+    return _resume(ctx)
 
 
-def _answer_name(ctx: Ctx, data: dict) -> list[Reply]:
-    name = (ctx.inbound.text or "").strip() if ctx.inbound.kind == "text" else ""
-    if not 2 <= len(name) <= 60:
-        note = both("Please type the shop's name.", "कृपया दुकान का नाम लिखें।")
-        return _ask(ctx, "name", note=note)
-    ctx.shop.name = name
-    _updated(ctx, "name")
-    return _advance(ctx, "name")
+def _answer_language(ctx: Ctx, data: dict) -> list[Reply]:
+    lang = _match(ctx.inbound.text, LANG_WORDS) if ctx.inbound.kind == "text" else None
+    if lang is None:
+        return _ask(ctx, "language")
+    return _set_language(ctx, lang)
+
+
+def _set_language(ctx: Ctx, lang: str) -> list[Reply]:
+    ctx.shop.language = lang
+    _updated(ctx, "language")
+    return _advance(ctx, "language")
 
 
 def _match(text: str | None, words: dict[str, tuple]) -> str | None:
@@ -270,58 +276,67 @@ def _answer_type(ctx: Ctx, data: dict) -> list[Reply]:
     key = _match(ctx.inbound.text, TYPE_WORDS) if ctx.inbound.kind == "text" else None
     if key is None:
         return _ask(ctx, "type")
+    return _set_type(ctx, key)
+
+
+def _set_type(ctx: Ctx, key: str) -> list[Reply]:
     ctx.shop.shop_type = key
     _updated(ctx, "shop_type")
     return _advance(ctx, "type")
+
+
+def split_name_city(text: str) -> tuple[str, str | None]:
+    """'Sharma Medical, Nagpur' → ('Sharma Medical', 'Nagpur'); no separator → (text, None)."""
+    parts = [p for p in NAME_CITY.split(text.strip()) if p]
+    if len(parts) < 2:
+        return text.strip(), None
+    return ", ".join(parts[:-1]), parts[-1]
 
 
 def _answer_location(ctx: Ctx, data: dict) -> list[Reply]:
     inbound, shop = ctx.inbound, ctx.shop
     if inbound.kind == "location" and inbound.lat is not None and inbound.lng is not None:
         if not (-90 <= inbound.lat <= 90 and -180 <= inbound.lng <= 180):
-            return _ask(ctx, "location")
+            return _ask(ctx, "location", data)
         shop.lat, shop.lng = inbound.lat, inbound.lng
         _updated(ctx, "lat", "lng")
-        return (
-            _ask(ctx, "location", {"coords": True}) if not shop.city else _advance(ctx, "location")
+        return _ask(ctx, "location", {**data, "coords": True})
+    text = (inbound.text or "").strip() if inbound.kind == "text" else ""
+    if data.get("name"):
+        name, city, guessed = data["name"], text, False
+    else:
+        name, city = split_name_city(text)
+        guessed = city is None and len(text.split()) > 1
+        if guessed:  # "Sharma Medical Nagpur": try the last word as the city
+            name, city = text.rsplit(maxsplit=1)
+    if not 2 <= len(name) <= 60:
+        note = ctx.t("Please send the shop's name and city.", "कृपया दुकान का नाम और शहर भेजें।")
+        return _ask(ctx, "location", data, note)
+    if city is None or not 2 <= len(city) <= 60:
+        return _ask(ctx, "location", {**data, "name": name})
+    found = None
+    if not (data.get("coords") and not guessed):
+        ctx.db.commit()  # release the write lock before the HTTP call
+        found = geo.geocode(city)
+    if found is None and guessed:
+        return _ask(ctx, "location", {**data, "name": text})
+    if found is None and not data.get("coords"):
+        bad = html.escape(city)
+        note = ctx.t(
+            f"I couldn't find “{bad}”. Try the district name or share your location.",
+            f"“{bad}” नहीं मिला। ज़िले का नाम लिखें या लोकेशन भेजें।",
         )
-    city = (inbound.text or "").strip() if inbound.kind == "text" else ""
-    if not 2 <= len(city) <= 60:
-        return _ask(ctx, "location", data)
-    if data.get("coords"):
-        shop.city = city
-        _updated(ctx, "city")
-        return _advance(ctx, "location")
-    ctx.db.commit()  # release the write lock before the HTTP call
-    found = geo.geocode(city)
-    if found is None:
-        name = html.escape(city)
-        note = both(
-            f"I couldn't find “{name}”. Try the district name or share your location.",
-            f"“{name}” नहीं मिला। ज़िले का नाम लिखें या लोकेशन भेजें।",
-        )
-        return _ask(ctx, "location", note=note)
-    shop.city, shop.lat, shop.lng = found["city"], found["lat"], found["lng"]
-    _updated(ctx, "city", "lat", "lng")
-    return _advance(ctx, "location")
+        return _ask(ctx, "location", {**data, "name": name}, note)
+    shop.name = name
+    if found is not None and not data.get("coords"):
+        shop.city, shop.lat, shop.lng = found["city"], found["lat"], found["lng"]
+    else:
+        shop.city = found["city"] if found else city
+    _updated(ctx, "name", "city", "lat", "lng")
+    return _finish(ctx)
 
 
-def _answer_language(ctx: Ctx, data: dict) -> list[Reply]:
-    lang = _match(ctx.inbound.text, LANG_WORDS) if ctx.inbound.kind == "text" else None
-    if lang is None:
-        return _ask(ctx, "language")
-    ctx.shop.language = lang
-    _updated(ctx, "language")
-    return _advance(ctx, "language")
-
-
-ANSWERS = {
-    "phone": _answer_phone,
-    "name": _answer_name,
-    "type": _answer_type,
-    "location": _answer_location,
-    "language": _answer_language,
-}
+ANSWERS = {"language": _answer_language, "type": _answer_type, "location": _answer_location}
 
 
 def answer(ctx: Ctx, data: dict) -> list[Reply] | None:
@@ -341,10 +356,10 @@ def pick_type(ctx: Ctx, args: list[str]) -> list[Reply]:
     key = args[0] if args else ""
     if key not in SHOP_TYPES:
         return [Reply(ctx.t(*EXPIRED))]
+    if ctx.shop.onboarding_step == "type":
+        return _set_type(ctx, key)
     ctx.shop.shop_type = key
     _updated(ctx, "shop_type")
-    if ctx.shop.onboarding_step == "type":
-        return _advance(ctx, "type")
     return [Reply(ctx.t("Saved.", "सेव हो गया।"))]
 
 
@@ -353,8 +368,20 @@ def pick_language(ctx: Ctx, args: list[str]) -> list[Reply]:
     lang = args[0] if args else ""
     if lang not in LANG_WORDS:
         return [Reply(ctx.t(*EXPIRED))]
+    if ctx.shop.onboarding_step in FRESH | {"language"}:
+        return _set_language(ctx, lang)
     ctx.shop.language = lang
     _updated(ctx, "language")
-    if ctx.shop.onboarding_step == "language":
-        return _advance(ctx, "language")
     return [Reply(ctx.t("Saved.", "सेव हो गया।"))]
+
+
+@action("onb.new")
+def new_shop(ctx: Ctx, args: list[str]) -> list[Reply]:
+    """Moves this Telegram chat to a fresh shop; the old shop keeps all its data."""
+    if ctx.inbound.channel != "telegram" or ctx.shop.onboarding_step in FRESH | set(STEPS):
+        return _resume(ctx)
+    fresh = Shop(telegram_chat_id=None, onboarding_step="phone", language=ctx.shop.language)
+    ctx.db.add(fresh)
+    ctx.db.flush()
+    emit(ctx.db, fresh.id, "shop.updated", {"fields": ["created"]})
+    return _move_chat(ctx, fresh, *BACK)

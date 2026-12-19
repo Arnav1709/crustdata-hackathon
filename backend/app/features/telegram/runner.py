@@ -163,8 +163,27 @@ class Runner:
             chat_id = payload.get("chat_id")
             if not chat_id and event.get("shop_id"):
                 chat_id = await asyncio.to_thread(chat_id_for, event["shop_id"])
-            if chat_id:
+            if chat_id and payload.get("image"):
+                await self.send_photo(chat_id, payload)
+            elif chat_id:
                 await self.send_message(chat_id, payload)
+
+    async def send_photo(self, chat_id: str, payload: dict) -> dict:
+        """Text over the caption limit, or any photo failure, goes out as a normal message."""
+        photo = mapping.image_bytes(payload.get("image"))
+        fits = len(payload.get("text") or "") <= mapping.CAPTION_MAX
+        if photo is None:
+            return await self.send_message(chat_id, payload)
+        files = {"photo": ("chart.png", photo, "image/png")}
+        first = payload if fits else {"text": "", "buttons": []}
+        res = await self.bot.call("sendPhoto", mapping.photo_params(chat_id, first), files=files)
+        if not res.get("ok") and mapping.is_url_rejected(str(res.get("description") or "")):
+            first = mapping.links_as_text(first)
+            params = mapping.photo_params(chat_id, first)
+            res = await self.bot.call("sendPhoto", params, files=files)
+        if fits and res.get("ok"):
+            return res
+        return await self.send_message(chat_id, payload)
 
     async def send_message(self, chat_id: str, payload: dict) -> dict:
         res = await self.bot.call("sendMessage", mapping.message_params(chat_id, payload))

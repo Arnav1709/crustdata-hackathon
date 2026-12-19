@@ -3,8 +3,8 @@ import pytest
 
 from app.config import settings
 from app.features.onboarding import geo
-from app.features.onboarding.handlers import parse_phone
-from app.models import Event, Shop
+from app.features.onboarding.handlers import split_name_city
+from app.models import Event, Product, Shop
 
 
 @pytest.fixture
@@ -23,11 +23,19 @@ def reply(messages):
     return messages[-1]["payload"]
 
 
+def outs(messages):
+    return [m["payload"] for m in messages if m["payload"]["direction"] == "out"]
+
+
 def tg(inbound, kind, chat_id="777", **kw):
     return inbound(kind, channel="telegram", chat_id=chat_id, **kw)
 
 
-def test_web_onboarding_to_stock(chat, inbound, db, geocoder, events_of):
+def actions(payload):
+    return [b.get("action") for row in payload["buttons"] for b in row]
+
+
+def test_web_flow_order(chat, inbound, db, geocoder, events_of):
     new = Shop(onboarding_step="name")  # as POST /api/shops creates it
     db.add(new)
     db.commit()
@@ -35,85 +43,152 @@ def test_web_onboarding_to_stock(chat, inbound, db, geocoder, events_of):
     def web(kind, **kw):
         return chat(inbound(kind, shop_id=new.id, **kw))
 
-    first = reply(web("command", text="/start"))
-    assert "मोबाइल नंबर" in first["text"] and first["buttons"][0][0]["request"] == "contact"
-    assert "नाम" in reply(web("text", text="98765 43210"))["text"]
-    kinds = reply(web("text", text="Sharma Kirana"))["buttons"]
-    assert [row[0]["action"] for row in kinds] == [
+    welcome, language = outs(web("command", text="/start"))
+    assert "StockSense" in welcome["text"] and "नमस्ते" in welcome["text"]
+    assert actions(language) == ["onb.lang:hi", "onb.lang:en"]
+    kinds = reply(web("callback", action="onb.lang:en"))
+    assert kinds["text"] == "What kind of shop do you have?"
+    assert actions(kinds) == [
         "onb.type:pharmacy",
         "onb.type:kirana",
-        "onb.type:general",
+        "onb.type:electrical",
+        "onb.type:shoes",
+        "onb.type:clothing",
+        "onb.type:hardware",
+        "onb.type:other",
     ]
-    assert (
-        reply(web("callback", action="onb.type:kirana"))["buttons"][0][0]["request"] == "location"
-    )
+    where = reply(web("callback", action="onb.type:electrical"))
+    assert "name and city" in where["text"] and where["buttons"][0][0]["request"] == "location"
     geocoder.mock(return_value=geocoder.found("Nagpur", 21.146, 79.085))
-    lang = reply(web("text", text="nagpur"))
-    assert [b["action"] for b in lang["buttons"][0]] == ["onb.lang:hi", "onb.lang:en"]
-    done = reply(web("callback", action="onb.lang:en"))
-    assert done["text"].startswith("All set, <b>Sharma Kirana</b>!")
+    done = reply(web("text", text="Sharma Electricals, nagpur"))
+    assert done["text"].startswith("✅ <b>Sharma Electricals</b> is set up!")
+    assert "stock list" in done["text"] and "PDF" in done["text"]
     db.refresh(new)
-    assert (new.phone, new.name, new.shop_type, new.city, new.lat, new.language) == (
-        "+919876543210",
-        "Sharma Kirana",
-        "kirana",
+    assert (new.name, new.shop_type, new.city, new.lat, new.language, new.phone) == (
+        "Sharma Electricals",
+        "electrical",
         "Nagpur",
         21.146,
         "en",
+        None,
     )
     assert new.onboarding_step == "stock" and new.chat_state == {}
+    assert new.meta == {"alerts_enabled": False, "forecast_graph": "pending"}
     fields = {f for p in events_of("shop.updated") for f in p["fields"]}
-    assert {"phone", "name", "shop_type", "city", "language", "onboarding_step"} <= fields
+    assert {"language", "shop_type", "name", "city", "onboarding_step"} <= fields
 
 
-def test_telegram_onboarding_with_location_share(chat, inbound, db):
-    start = reply(chat(tg(inbound, "command", text="/start")))
-    assert "नमस्ते" in start["text"] and start["channel"] == "telegram"
-    assert reply(chat(tg(inbound, "text", text="hello")))["buttons"][0][0]["request"] == "contact"
-    chat(tg(inbound, "contact", phone="919812345678"))
-    chat(tg(inbound, "text", text="Gupta Medical"))
-    where = reply(chat(tg(inbound, "text", text="medical store")))
-    assert where["buttons"][0][0]["request"] == "location"
-    city_q = reply(chat(tg(inbound, "location", lat=21.15, lng=79.09)))
-    assert "शहर" in city_q["text"]
-    chat(tg(inbound, "text", text="Nagpur"))  # no geocoding: coordinates came from Telegram
-    done = reply(chat(tg(inbound, "text", text="हिंदी")))
+def test_hindi_choice_switches_every_later_prompt(chat, inbound, db, geocoder):
+    start = outs(chat(tg(inbound, "command", text="/start")))
+    assert start[-1]["channel"] == "telegram" and "<i>Which language" in start[-1]["text"]
+    kinds = reply(chat(tg(inbound, "callback", action="onb.lang:hi")))
+    assert kinds["text"] == "आपकी दुकान किस चीज़ की है?"
+    assert kinds["buttons"][0][0]["text"] == "दवा / मेडिकल"
+    where = reply(chat(tg(inbound, "text", text="medical store")))  # typed instead of tapped
+    assert "दुकान का नाम और शहर" in where["text"] and "<i>Send" not in where["text"]
+    geocoder.mock(return_value=geocoder.found("Nagpur", 21.15, 79.09))
+    done = reply(chat(tg(inbound, "text", text="Gupta Medical Nagpur")))  # no separator
     assert "स्टॉक लिस्ट" in done["text"]
     shop = db.query(Shop).filter_by(telegram_chat_id="777").one()
-    assert (
-        shop.phone,
-        shop.shop_type,
-        shop.city,
-        shop.lat,
-        shop.language,
-        shop.onboarding_step,
-    ) == (
-        "+919812345678",
-        "pharmacy",
+    assert (shop.name, shop.city, shop.shop_type, shop.language, shop.onboarding_step) == (
+        "Gupta Medical",
         "Nagpur",
-        21.15,
+        "pharmacy",
         "hi",
         "stock",
     )
 
 
-def test_unknown_city_asks_again(chat, inbound, db, geocoder):
+def test_typed_english_and_location_share_skip_geocoding(chat, inbound, db):
     chat(tg(inbound, "command", text="/start"))
-    chat(tg(inbound, "contact", phone="+919812345678"))
-    chat(tg(inbound, "text", text="Gupta Medical"))
-    chat(tg(inbound, "callback", action="onb.type:pharmacy"))
-    geocoder.mock(side_effect=[httpx.Response(200, json={}), httpx.ConnectTimeout("slow")])
-    assert "नहीं मिला" in reply(chat(tg(inbound, "text", text="Xyzpur")))["text"]
-    assert "नहीं मिला" in reply(chat(tg(inbound, "text", text="Nagpur")))["text"]
+    chat(tg(inbound, "text", text="English please"))
+    chat(tg(inbound, "callback", action="onb.type:kirana"))
+    got = reply(chat(tg(inbound, "location", lat=21.15, lng=79.09)))
+    assert got["text"].startswith("Got the location.")
+    chat(tg(inbound, "text", text="Verma Kirana, Nagpur"))  # unmocked geocoding would fail
     shop = db.query(Shop).filter_by(telegram_chat_id="777").one()
-    assert shop.onboarding_step == "location" and shop.city is None
+    assert (shop.name, shop.city, shop.lat, shop.language, shop.onboarding_step) == (
+        "Verma Kirana",
+        "Nagpur",
+        21.15,
+        "en",
+        "stock",
+    )
+
+
+def test_unknown_city_asks_for_the_city_again(chat, inbound, db, geocoder):
+    chat(tg(inbound, "command", text="/start"))
+    chat(tg(inbound, "callback", action="onb.lang:en"))
+    chat(tg(inbound, "callback", action="onb.type:shoes"))
+    geocoder.mock(
+        side_effect=[
+            httpx.Response(200, json={}),
+            httpx.ConnectTimeout("slow"),
+            geocoder.found("Wardha", 20.74, 78.6),
+        ]
+    )
+    assert "couldn't find" in reply(chat(tg(inbound, "text", text="Bata Shoes, Xyzpur")))["text"]
+    assert "couldn't find" in reply(chat(tg(inbound, "text", text="Nagpur")))["text"]
+    chat(tg(inbound, "text", text="Wardha"))
+    shop = db.query(Shop).filter_by(telegram_chat_id="777").one()
+    assert (shop.name, shop.city, shop.onboarding_step) == ("Bata Shoes", "Wardha", "stock")
+
+
+def test_name_without_city_asks_which_city(chat, inbound, db, geocoder):
+    chat(tg(inbound, "command", text="/start"))
+    chat(tg(inbound, "callback", action="onb.lang:en"))
+    chat(tg(inbound, "callback", action="onb.type:other"))
+    geocoder.mock(return_value=httpx.Response(200, json={}))
+    asked = reply(chat(tg(inbound, "text", text="Raj Stores")))  # "Stores" is not a city
+    assert asked["text"] == "Which city is <b>Raj Stores</b> in?"
+    geocoder.mock(return_value=geocoder.found("Pune", 18.52, 73.86))
+    chat(tg(inbound, "text", text="Pune"))
+    shop = db.query(Shop).filter_by(telegram_chat_id="777").one()
+    assert (shop.name, shop.city) == ("Raj Stores", "Pune")
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        ("Sharma Medical, Nagpur", ("Sharma Medical", "Nagpur")),
+        ("Sharma Medical\nNagpur", ("Sharma Medical", "Nagpur")),
+        ("Sharma Medical in Nagpur", ("Sharma Medical", "Nagpur")),
+        ("शर्मा मेडिकल, नागपुर", ("शर्मा मेडिकल", "नागपुर")),
+        ("Sharma Medical", ("Sharma Medical", None)),
+    ],
+)
+def test_split_name_city(text, parts):
+    assert split_name_city(text) == parts
+
+
+def test_deep_link_start_from_a_new_chat(chat, inbound, db):
+    welcome, language = outs(chat(tg(inbound, "command", text="/start onboard", chat_id="901")))
+    assert "StockSense" in welcome["text"] and actions(language) == ["onb.lang:hi", "onb.lang:en"]
+    assert not any(b.get("request") == "contact" for row in language["buttons"] for b in row)
+    shop = db.query(Shop).filter_by(telegram_chat_id="901").one()
+    assert shop.onboarding_step == "language" and shop.chat_state["expect"] == "onb.language"
+
+
+def test_deep_link_from_an_onboarded_chat_offers_a_new_shop(chat, inbound, db, shop, events_of):
+    shop.telegram_chat_id = "902"
+    db.add(Product(shop_id=shop.id, name="ORS"))
+    db.commit()
+    greet = reply(chat(tg(inbound, "command", text="/start onboard", chat_id="902")))
+    assert "/help" in greet["text"] and actions(greet) == ["onb.new"]
+    chat(tg(inbound, "callback", action="onb.new", chat_id="902"))
+    db.refresh(shop)
+    fresh = db.query(Shop).filter_by(telegram_chat_id="902").one()
+    assert shop.telegram_chat_id is None and shop.name == "Priya Test Pharmacy"
+    assert fresh.id != shop.id and fresh.onboarding_step == "language"
+    sent = [e.payload for e in db.query(Event).filter_by(shop_id=fresh.id, type="chat.message")]
+    assert "StockSense" in sent[0]["text"] and actions(sent[-1]) == ["onb.lang:hi", "onb.lang:en"]
 
 
 def test_second_start_creates_no_duplicate(chat, inbound, db):
     chat(tg(inbound, "command", text="/start"))
-    chat(tg(inbound, "contact", phone="919812345678"))
+    chat(tg(inbound, "callback", action="onb.lang:hi"))
     again = reply(chat(tg(inbound, "command", text="/start")))
-    assert "दुकान का नाम" in again["text"]
+    assert "फिर से स्वागत" in again["text"] and "किस चीज़" in again["text"]
     assert db.query(Shop).filter_by(telegram_chat_id="777").count() == 1
     assert db.query(Shop).count() == 2  # plus the onboarded `shop` fixture
 
@@ -124,59 +199,12 @@ def test_done_shop_start_is_a_greeting(chat, inbound, shop):
     assert reply(chat(inbound("text", text="hello")))["text"] != text  # not intercepted
 
 
-def test_own_contact_with_existing_phone_links_that_shop(chat, inbound, db, shop, events_of):
-    chat(tg(inbound, "command", text="/start", chat_id="888"))
-    temp_id = db.query(Shop).filter_by(telegram_chat_id="888").one().id
-    chat(tg(inbound, "contact", chat_id="888", phone="919800000001"))
-    db.refresh(shop)
-    assert shop.telegram_chat_id == "888"
-    assert db.get(Shop, temp_id) is None and db.query(Shop).count() == 1
-    welcome = [
-        e.payload for e in db.query(Event).filter_by(shop_id=shop.id, type="chat.message").all()
-    ][-1]
-    assert welcome["channel"] == "telegram" and "Priya Test Pharmacy" in welcome["text"]
-
-
-def test_telegram_typed_phone_is_not_stored(chat, inbound, db):
-    chat(tg(inbound, "command", text="/start", chat_id="111"))
-    typed = reply(chat(tg(inbound, "text", text="9811111111", chat_id="111")))
-    assert "बटन दबाकर" in typed["text"] and typed["buttons"][0][0]["request"] == "contact"
-    squatter = db.query(Shop).filter_by(telegram_chat_id="111").one()
-    assert squatter.phone is None and squatter.onboarding_step == "phone"
-    # The real owner's own contact now creates their shop instead of joining a squatted one.
-    chat(tg(inbound, "command", text="/start", chat_id="222"))
-    chat(tg(inbound, "contact", chat_id="222", phone="919811111111"))
-    owner = db.query(Shop).filter_by(telegram_chat_id="222").one()
-    assert owner.phone == "+919811111111" and owner.id != squatter.id
-
-
-def test_typed_or_foreign_phone_does_not_link(chat, inbound, db, shop):
-    chat(tg(inbound, "command", text="/start"))
-    typed = reply(chat(tg(inbound, "text", text="+91 98000 00001")))
-    assert "बटन दबाकर" in typed["text"]
-    foreign = reply(chat(tg(inbound, "contact", phone=None)))
-    assert "अपना ही नंबर" in foreign["text"]
-    db.refresh(shop)
-    assert shop.telegram_chat_id is None and db.query(Shop).count() == 2
-
-
-def test_web_phone_of_another_shop_is_refused(chat, inbound, db, shop):
-    new = Shop(onboarding_step="phone")
-    db.add(new)
-    db.commit()
-    chat(inbound("command", text="/start", shop_id=new.id))
-    text = reply(chat(inbound("text", text="9800000001", shop_id=new.id)))["text"]
-    assert "किसी और दुकान" in text
-    db.refresh(new)
-    assert new.phone is None
-
-
 def test_start_demo_links_demo_shop(chat, inbound, db, monkeypatch):
     demo = Shop(name="Priya Medical Store", is_demo=True, onboarding_step="done", language="hi")
     db.add(demo)
     db.commit()
     chat(tg(inbound, "command", text="/start demo", chat_id="555"))
-    assert db.query(Shop).filter_by(telegram_chat_id="555").one().onboarding_step == "phone"
+    assert db.query(Shop).filter_by(telegram_chat_id="555").one().onboarding_step == "language"
 
     monkeypatch.setattr(settings, "DEMO_MODE", True)
     chat(tg(inbound, "command", text="/start demo", chat_id="555"))
@@ -214,20 +242,3 @@ def test_stale_buttons(chat, inbound, shop, db):
     assert reply(chat(inbound("callback", action="onb.lang:en")))["text"] == "Saved."
     db.refresh(shop)
     assert shop.language == "en" and shop.onboarding_step == "done"
-
-
-@pytest.mark.parametrize(
-    ("text", "phone"),
-    [
-        ("9876543210", "+919876543210"),
-        ("098765 43210", "+919876543210"),
-        ("+91-98765-43210", "+919876543210"),
-        ("919876543210", "+919876543210"),
-        ("+14155550100", "+14155550100"),
-        ("12345", None),
-        ("call me at 9876543210", None),
-        ("5876543210", None),
-    ],
-)
-def test_parse_phone(text, phone):
-    assert parse_phone(text) == phone

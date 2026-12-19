@@ -1,13 +1,13 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import jobs
 from app.api.deps import current_shop, get_db
-from app.features.forecasting import service
+from app.features.forecasting import chart, service
 from app.models import Forecast, Product, ProductBatch, QuoteRequest, Sale, Shop, Vendor
 
 router = APIRouter(prefix="/api", tags=["forecasting"])
@@ -184,6 +184,13 @@ def forecast_summary(shop: Shop = Depends(current_shop), db: Session = Depends(g
             }
         )
     return out
+
+
+@router.get("/forecasts/chart.png")
+def forecast_chart(shop: Shop = Depends(current_shop), db: Session = Depends(get_db)):
+    """Top products' stock vs the next 14 days of demand (the image the bot sends)."""
+    png = chart.chart_png(db, shop)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/forecasts/{product_id}", response_model=DetailOut)

@@ -1,5 +1,6 @@
 """Every outbound message becomes a chat.message event; channel adapters send from the bus."""
 
+import base64
 from dataclasses import asdict
 
 from sqlalchemy.orm import Session
@@ -33,6 +34,9 @@ def deliver(
             "text": reply.text,
             "buttons": [[button_dict(b) for b in row] for row in reply.buttons],
         }
+        if reply.image:
+            payload["kind"] = "image"
+            payload["image"] = "data:image/png;base64," + base64.b64encode(reply.image).decode()
         if i == 0 and latency_ms is not None:
             payload["latency_ms"] = latency_ms
         if i == 0 and timings:

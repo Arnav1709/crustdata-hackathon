@@ -106,7 +106,7 @@ export default function MessageBubble({ message, labels, onAction, onRequest, di
     )
   }
 
-  const hasFile = m.kind && !['text', 'command', 'callback'].includes(m.kind)
+  const hasFile = m.kind && !['text', 'command', 'callback', 'image'].includes(m.kind)
   const ts = parseTs(message.created_at)
   return (
     <div className={cx('flex animate-pop-in', mine ? 'justify-end' : 'justify-start')}>
@@ -118,6 +118,9 @@ export default function MessageBubble({ message, labels, onAction, onRequest, di
             message.failed && 'border-chili',
           )}
         >
+          {m.image?.startsWith('data:image/') && (
+            <img src={m.image} alt={t('demo.chat.kind.photo')} className="mb-1.5 w-full max-w-[20rem] rounded-xl border-2" />
+          )}
           {hasFile && <Attachment kind={m.kind} fileName={m.file_name} transcript={m.transcript} durationS={message.durationS} />}
           {m.text && (mine ? <p className="whitespace-pre-wrap break-words">{m.text}</p> : <RichText text={m.text} />)}
           <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px] text-muted">
