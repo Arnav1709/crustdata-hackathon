@@ -1,0 +1,69 @@
+{
+  "222bab61b31226ac62310f29df5c7e8ef3fd3067b10b5801223c398806a73be8": {
+    "file": "07_register_page.jpg",
+    "vision": {
+      "rows": [
+        {
+          "amount": 200.0,
+          "day": "2026-12-19",
+          "product_text": "PCM 500",
+          "qty": 10
+        },
+        {
+          "amount": 132.0,
+          "day": "2026-12-19",
+          "product_text": "Dolo 650",
+          "qty": 4
+        },
+        {
+          "amount": 132.0,
+          "day": "2026-12-19",
+          "product_text": "ORS",
+          "qty": 6
+        },
+        {
+          "amount": 90.0,
+          "day": "2026-12-19",
+          "product_text": "Cetrizine",
+          "qty": 5
+        },
+        {
+          "amount": 160.0,
+          "day": "2026-12-19",
+          "product_text": "Vicks",
+          "qty": 1
+        },
+        {
+          "amount": 27.0,
+          "day": "2026-12-19",
+          "product_text": "Eno",
+          "qty": 3
+        },
+        {
+          "amount": 94.0,
+          "day": "2026-12-19",
+          "product_text": "Combiflam",
+          "qty": 2
+        }
+      ]
+    }
+  },
+  "46d55f0f183f09d542fe36e546c203e89512b01b5532b8b502038afd1b01c48a": {
+    "file": "06_voice_question.ogg",
+    "transcript": "ओआरएस का कितना स्टॉक है?"
+  },
+  "76bcd29049ee5509ed7214074847f0320afa25da9aa542385129e666b86fa214": {
+    "file": "05_voice_received.ogg",
+    "transcript": "20 पैकेट ORS आए हैं"
+  },
+  "cd461440766652bfea139c7b75ede9e299faebf31e7f39af5d3b25cd29d44c64": {
+    "file": "04_voice_sold.ogg",
+    "transcript": "आज PCM 12, ORS 8 और सिट्रीज़िन 5 बिके"
+  },
+  "e6cd6ac69741ac8ab9729c1628bea089f532305733104ef117743c3adea95b70": {
+    "file": "08_vendor_reply.png",
+    "vision": {
+      "text": "Shree Ganesh Medical Agencies: PCM 500 ₹14.5/strip, kal tak delivery"
+    }
+  }
+}
