@@ -8,19 +8,12 @@ import EmptyState from '../ui/EmptyState'
 import Skeleton from '../ui/Skeleton'
 import StockBar from '../ui/StockBar'
 import { cx } from '../ui/cx'
+import { isLow } from './stockLevel'
 
 const FLASH_MS = 2600
-// Sort only on fields stock.changed doesn't patch, so rows don't jump mid-demo.
-const byUrgency = (a, b) => (a.days_to_stockout ?? 999) - (b.days_to_stockout ?? 999) || a.name.localeCompare(b.name)
+const BURST_MS = 1500 // one voice note or bill moves several products within this window
+const byUrgency = (a, b) => isLow(b) - isLow(a) || (a.days_to_stockout ?? 999) - (b.days_to_stockout ?? 999) || a.name.localeCompare(b.name)
 const scaleOf = (p) => Math.max(p.stock_qty, (p.reorder_point || 0) * 2.5, (p.reorder_point || 0) + (p.order_qty || 0), 1)
-
-// Scroll only the list, never the page, so the changed row is visible.
-function revealRow(li) {
-  const ul = li?.parentElement
-  if (!ul) return
-  if (li.offsetTop >= ul.scrollTop && li.offsetTop + li.offsetHeight <= ul.scrollTop + ul.clientHeight) return
-  ul.scrollTo({ top: li.offsetTop - 8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-}
 
 function DaysChip({ days }) {
   const { t } = useT()
@@ -35,7 +28,10 @@ export default function StockBoard({ query, className }) {
   const [flash, setFlash] = useState({})
   const [scale, setScale] = useState({})
   const [filter, setFilter] = useState('')
-  const rows = useRef({})
+  // product_id → burst of stock.changed that last moved it; the latest burst sits at the top.
+  const [touched, setTouched] = useState({})
+  const burst = useRef({ at: 0, rank: 0 })
+  const listRef = useRef(null)
   const { data, loading, error, setData, refetch } = query
   const list = Array.isArray(data) ? data : []
 
@@ -46,7 +42,12 @@ export default function StockBoard({ query, className }) {
     setScale((sc) => ({ ...sc, [p.product_id]: sc[p.product_id] ?? scaleOf(before) }))
     setData((list) => list.map((x) => (x.id === p.product_id ? { ...x, stock_qty: p.qty_after } : x)))
     setFlash((f) => ({ ...f, [p.product_id]: { delta: p.delta, at: Date.now() } }))
-    revealRow(rows.current[p.product_id])
+    const now = Date.now()
+    if (now - burst.current.at > BURST_MS) burst.current.rank += 1
+    burst.current.at = now
+    const rank = burst.current.rank
+    setTouched((m) => ({ ...m, [p.product_id]: rank }))
+    listRef.current?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   })
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function StockBoard({ query, className }) {
   }, [flash])
 
   const q = filter.trim().toLowerCase()
-  const visible = list.filter((p) => !q || p.name.toLowerCase().includes(q)).sort(byUrgency)
+  const visible = list.filter((p) => !q || p.name.toLowerCase().includes(q)).sort((a, b) => (touched[b.id] ?? 0) - (touched[a.id] ?? 0) || byUrgency(a, b))
 
   return (
     <Card
@@ -93,14 +94,13 @@ export default function StockBoard({ query, className }) {
           body={error ? null : t('demo.stock.emptyBody')}
         />
       ) : (
-        <ul className="relative min-h-0 flex-1 divide-y divide-ink/10 overflow-y-auto">
+        <ul ref={listRef} className="relative min-h-0 flex-1 divide-y divide-ink/10 overflow-y-auto">
           {visible.map((p) => {
             const f = flash[p.id]
             const top = scale[p.id] ?? scaleOf(p)
             return (
               <li
                 key={p.id}
-                ref={(el) => (rows.current[p.id] = el)}
                 data-testid={`stock-row-${p.id}`}
                 className={cx('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5', f && 'animate-flash')}
               >

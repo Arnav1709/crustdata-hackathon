@@ -238,3 +238,26 @@ def test_weather_uses_shop_timezone(db, shop, respx_mock):
     assert signals.detail_hi(row) == "3 दिन ≥ 10 mm बारिश (रवि–मंगल), अधिकतम 31 mm"
     row.detail = "≥ 10 mm rain on 3 days, up to 31 mm"
     assert signals.detail_hi(row).endswith("अधिकतम 31 mm")
+
+
+def test_news_cached_per_city_and_day(db, shop, respx_mock, crustdata_key, fake_llm):
+    search = respx_mock.post(SEARCH).respond(json=load(DEMO_NEWS))
+    first = signals.news_signals(db, shop, DAY)
+    db.commit()
+    assert signals.news_signals(db, shop, DAY) == first
+    assert (search.call_count, len(fake_llm.calls)) == (1, 1)
+    signals.news_signals(db, shop, date(2026, 12, 20))
+    assert search.call_count == 2
+
+
+def test_news_single_short_attempt_and_failure_not_cached(
+    db, shop, respx_mock, crustdata_key, fake_llm
+):
+    search = respx_mock.post(SEARCH).mock(side_effect=httpx.ReadTimeout("slow"))
+    assert signals.news_signals(db, shop, DAY) == []
+    assert search.call_count == 1
+    assert search.calls[0].request.extensions["timeout"]["read"] == signals.NEWS_TIMEOUT_S
+    search.mock(side_effect=None, return_value=httpx.Response(200, json=load(DEMO_NEWS)))
+    assert [s["title"] for s in signals.news_signals(db, shop, DAY)] == [
+        "Dengue cases rising in Nagpur"
+    ]

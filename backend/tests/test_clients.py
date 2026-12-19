@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import time
 
 import httpx
 import pytest
@@ -34,6 +35,21 @@ def gemini_reply(text: str) -> httpx.Response:
 def keys(monkeypatch):
     for name in ("GROQ_API_KEY", "GEMINI_API_KEY", "CRUSTDATA_API_KEY"):
         monkeypatch.setattr(settings, name, f"secret-{name}")
+
+
+@pytest.fixture(autouse=True)
+def fresh_quota():
+    llm._exhausted.clear()
+    yield
+    llm._exhausted.clear()
+
+
+def rate_limited(**headers) -> httpx.Response:
+    return httpx.Response(429, json={"error": {"code": "rate_limit_exceeded"}}, headers=headers)
+
+
+def sent_model(call) -> str:
+    return json.loads(call.request.content)["model"]
 
 
 def test_no_keys_means_none_and_no_calls(respx_mock):
@@ -187,3 +203,81 @@ def test_gemini_fallback_gets_its_own_longer_timeout(keys, respx_mock):
     gemini = respx_mock.post(llm.GEMINI_URL).mock(return_value=gemini_reply('{"a": 1}'))
     assert llm.chat_json("s", "u", timeout=2.5) == {"a": 1}
     assert gemini.calls[0].request.extensions["timeout"]["read"] == llm.GEMINI_FALLBACK_TIMEOUT
+
+
+def test_chat_json_rotates_past_rate_limited_models_and_remembers(keys, respx_mock, caplog):
+    route = respx_mock.post(GROQ_CHAT).mock(
+        side_effect=[
+            rate_limited(**{"retry-after": "900"}),
+            groq_reply('{"n": 1}'),
+            groq_reply('{"n": 2}'),
+        ]
+    )
+    with caplog.at_level(logging.WARNING):
+        assert llm.chat_json("s", "u") == {"n": 1}
+        assert llm.chat_json("s", "u") == {"n": 2}
+    models = [sent_model(c) for c in route.calls]
+    assert models == ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-120b"]
+    assert json.loads(route.calls[1].request.content)["reasoning_effort"] == "low"
+    assert caplog.text.count("rate-limited") == 1
+
+
+def test_chat_json_all_groq_models_limited_falls_back_to_gemini(keys, respx_mock):
+    groq = respx_mock.post(GROQ_CHAT).mock(return_value=rate_limited())
+    respx_mock.post(llm.GEMINI_URL).mock(return_value=gemini_reply('{"a": 1}'))
+    assert llm.chat_json("s", "u") == {"a": 1}
+    assert groq.call_count == 3
+    assert llm.chat_json("s", "u") == {"a": 1}
+    assert groq.call_count == 3  # every model skipped without a request
+
+
+def test_rate_limit_uses_daily_reset_when_requests_run_out(keys, respx_mock):
+    respx_mock.post(GROQ_CHAT).mock(
+        side_effect=[
+            rate_limited(
+                **{
+                    "retry-after": "2",
+                    "x-ratelimit-remaining-requests": "0",
+                    "x-ratelimit-reset-requests": "14m24.5s",
+                }
+            ),
+            groq_reply("{}"),
+        ]
+    )
+    before = time.monotonic()
+    llm.chat_json("s", "u")
+    assert llm._exhausted["qwen/qwen3.8-27b"] - before == pytest.approx(864.5, abs=1)
+
+
+def test_rate_limited_model_is_retried_after_reset(keys, respx_mock):
+    route = respx_mock.post(GROQ_CHAT).mock(return_value=groq_reply('{"ok": true}'))
+    llm._exhausted["qwen/qwen3.8-27b"] = time.monotonic() - 1
+    assert llm.chat_json("s", "u") == {"ok": True}
+    assert sent_model(route.calls[0]) == "qwen/qwen3.8-27b"
+
+
+def test_transcribe_rotates_to_large_v3_on_429(keys, respx_mock):
+    route = respx_mock.post(GROQ_STT).mock(
+        side_effect=[rate_limited(), httpx.Response(200, json={"text": "ORS 8"})]
+    )
+    assert llm.transcribe(b"ogg", "a.ogg") == "ORS 8"
+    assert b"whisper-large-v3\r\n" in route.calls[1].request.content
+    assert llm._exhausted.keys() == {"whisper-large-v3-turbo"}
+    # an explicit model that is rate-limited is skipped without a request
+    llm._exhausted["whisper-large-v3"] = time.monotonic() + 60
+    assert llm.transcribe(b"ogg", "a.ogg", model="whisper-large-v3") is None
+    assert route.call_count == 2
+
+
+def test_groq_rotation_keeps_one_overall_timeout(keys, respx_mock, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+
+    def slow_429(request):
+        now[0] += 1.9
+        return rate_limited()
+
+    route = respx_mock.post(GROQ_CHAT).mock(side_effect=slow_429)
+    assert llm.chat_json("s", "u", timeout=2.0) is None
+    assert route.call_count == 1  # 0.1 s left after the 429: too little for the next model
