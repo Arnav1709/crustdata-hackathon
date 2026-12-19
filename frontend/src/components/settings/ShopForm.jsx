@@ -51,7 +51,7 @@ export default function ShopForm({ shop, onSaved }) {
       <Field label={t('settings.field.type')}>
         <select className={input} value={form.shop_type} onChange={set('shop_type')}>
           <option value="">—</option>
-          {['pharmacy', 'kirana', 'general'].map((v) => (
+          {['pharmacy', 'kirana', 'general', 'electrical', 'shoes', 'clothing', 'hardware', 'other'].map((v) => (
             <option key={v} value={v}>
               {t(`settings.type.${v}`)}
             </option>

@@ -836,11 +836,12 @@ def _advance_onboarding(db, shop, kind) -> str | None:
         )
     elif step in ("stock", "sales") and kind in ("sales_history", "daily_sales"):
         shop.onboarding_step = "done"
-        hour = settings.MORNING_SUMMARY_HOUR
         text = tr(
             shop,
-            f"Done. I'll message you every morning at {hour}.",
-            f"हो गया। मैं रोज़ सुबह {hour} बजे मैसेज करूँगा।",
+            "Sales saved. Working out your forecast now…\n"
+            "Each evening, send that day's sales PDF and I'll tell you what may run out.",
+            "बिक्री सेव हो गई। अभी आपका अनुमान बना रहा हूँ…\n"
+            "हर शाम उस दिन की बिक्री की PDF भेजें, मैं बताऊँगा क्या खत्म हो सकता है।",
         )
     else:
         return None

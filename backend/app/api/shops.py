@@ -34,7 +34,20 @@ class ShopIn(BaseModel):
 
 class ShopPatch(BaseModel):
     name: str | None = None
-    shop_type: Literal["pharmacy", "kirana", "general", ""] | None = None
+    shop_type: (
+        Literal[
+            "pharmacy",
+            "kirana",
+            "general",
+            "electrical",
+            "shoes",
+            "clothing",
+            "hardware",
+            "other",
+            "",
+        ]
+        | None
+    ) = None
     phone: str | None = None
     city: str | None = None
     lat: float | None = None

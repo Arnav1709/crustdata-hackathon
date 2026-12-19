@@ -105,7 +105,7 @@ def test_sales_xlsx_history_and_onboarding_done(
 
     replies = chat(inbound("callback", action=f"ingest.confirm:{upload.id}"))
     assert replies[1]["payload"]["text"].startswith("✅ Saved 60 sales over 30 days")
-    assert replies[2]["payload"]["text"] == "Done. I'll message you every morning at 8."
+    assert replies[2]["payload"]["text"].startswith("Sales saved. Working out your forecast now")
     assert _count(db, Sale) == 60
     db.refresh(pcm)
     assert pcm.stock_qty == 50  # history never moves stock
