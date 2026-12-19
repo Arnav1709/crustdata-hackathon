@@ -157,12 +157,16 @@ def request_message(shop: Shop, vendor: Vendor, product: Product, qty: float) ->
 
 
 def order_message(shop: Shop, q: QuoteRequest, product: Product) -> str:
+    from app.features.vendors import catalog, orders  # both import this module
+
     amount = qty_text(q.quantity, product.unit)
     shop_name = shop.name or ""
-    when = ""
-    if q.delivery_days is not None:
+    day = None
+    if (eta := orders.eta(q)) is not None:
+        day = catalog.eta_text(shop, eta)  # the same ETA the shopkeeper was told
+    elif q.delivery_days is not None:
         day = (date.today() + timedelta(days=q.delivery_days)).strftime("%d %b")
-        when = tr(shop, f" Please deliver by {day}.", f" कृपया {day} तक डिलीवरी कर दें।")
+    when = tr(shop, f" Please deliver by {day}.", f" कृपया {day} तक डिलीवरी कर दें।") if day else ""
     return tr(
         shop,
         f"Order confirmed from {shop_name}: {product.name}, {amount} at "
