@@ -23,10 +23,10 @@ export default function DemoControls({ chat, jobs, disabled }) {
   const [hidden, setHidden] = useState({})
 
   const demoApi = files.error?.status !== 404
-  const jobsApi = jobs.error?.status !== 404
+  const jobTypes = useLiveQuery('/jobs/types')
+  const registered = (jobType) => Array.isArray(jobTypes.data) && jobTypes.data.includes(jobType)
 
-  // quiet404: the endpoint exists but this job type isn't registered yet, so just hide the control.
-  const call = async (id, fn, okTitle, quiet404 = false) => {
+  const call = async (id, fn, okTitle) => {
     setBusy(id)
     try {
       const res = await fn()
@@ -34,13 +34,13 @@ export default function DemoControls({ chat, jobs, disabled }) {
       return res
     } catch (err) {
       if (err.status === 404) setHidden((h) => ({ ...h, [id]: true }))
-      if (!(quiet404 && err.status === 404)) toast({ title: t('demo.controls.failed'), body: err.status ? `HTTP ${err.status}` : t('common.backendDown'), tone: 'chili' })
+      toast({ title: t('demo.controls.failed'), body: err.status ? `HTTP ${err.status}` : t('common.backendDown'), tone: 'chili' })
     } finally {
       setBusy(null)
     }
   }
 
-  const simulate = (id, jobType) => call(id, () => api.post('/jobs', { job_type: jobType }), t('demo.controls.queued', { job: jobType }), true).then(() => jobs.refetch())
+  const simulate = (id, jobType) => call(id, () => api.post('/jobs', { job_type: jobType }), t('demo.controls.queued', { job: jobType })).then(() => jobs.refetch())
 
   const newShop = async () => {
     const created = await call('new', () => api.post('/shops', {}), t('demo.controls.shopCreated'))
@@ -60,12 +60,12 @@ export default function DemoControls({ chat, jobs, disabled }) {
   return (
     <Card title={t('demo.controls.title')} icon={Sparkles} bodyClassName="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap gap-2">
-        {jobsApi && !hidden.signals && (
+        {registered('signals.daily') && (
           <Button variant="violet" size="sm" icon={CloudSunRain} loading={busy === 'signals'} disabled={disabled} onClick={() => simulate('signals', 'signals.daily')}>
             {t('demo.controls.signals')}
           </Button>
         )}
-        {jobsApi && !hidden.morning && (
+        {registered('alerts.morning') && (
           <Button variant="marigold" size="sm" icon={Bell} loading={busy === 'morning'} disabled={disabled} onClick={() => simulate('morning', 'alerts.morning')}>
             {t('demo.controls.morning')}
           </Button>
