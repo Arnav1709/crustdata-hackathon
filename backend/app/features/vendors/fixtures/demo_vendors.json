@@ -1,0 +1,699 @@
+{
+ "_note": "Recorded Crustdata response shapes (Nagpur, 2026-12-19) with fictional names and fake numbers.",
+ "/company/search": {
+  "companies": [
+   {
+    "crustdata_company_id": 9100001,
+    "basic_info": {
+     "name": "Shree Ganesh Pharma Distributors",
+     "primary_domain": "shreeganeshpharmadistributors.example",
+     "website": "https://www.shreeganeshpharmadistributors.example",
+     "professional_network_url": null,
+     "employee_count_range": "11-50"
+    },
+    "locations": {
+     "headquarters": "Abhyankar Nagar, Khare Town, Shankar Nagar, V R C E, Gokulpeth, Giripeth, Maharashtra, India",
+     "street_address": "Abhyankar Nagar, Khare Town, Shankar Nagar, V R C E, Gokulpeth, Giripeth, Maharashtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100002,
+    "basic_info": {
+     "name": "Vidarbha Medical Agencies",
+     "primary_domain": "vidarbhamedicalagencies.example",
+     "website": "https://www.vidarbhamedicalagencies.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Maharashtra, India",
+     "street_address": "Nagpur, Maharashtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100003,
+    "basic_info": {
+     "name": "Orange City Pharma",
+     "primary_domain": "orangecitypharma.example",
+     "website": "https://www.orangecitypharma.example",
+     "professional_network_url": null,
+     "employee_count_range": "11-50"
+    },
+    "locations": {
+     "headquarters": "Nagpur GPO, Kasturchand Park, Sadar Bazar (Nagpur), Ravi Nagar, Mohan Nagar (Nagpur), Bureau Of Mines, Coal Estate, Maharashtra, India",
+     "street_address": "102, Vidarbha Plaza New Colony, Near Sheetla mata mandir, Nagpur GPO, Kasturchand Park, Sadar Bazar (Nagpur), Ravi Nagar, Mohan Nagar (Nagpur), Bureau Of Mines, Coal Estate, Maharashtra",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100004,
+    "basic_info": {
+     "name": "Sai Krupa Medicos",
+     "primary_domain": "saikrupamedicos.example",
+     "website": "https://www.saikrupamedicos.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Maharashtra, India",
+     "street_address": "Nagpur, Maharashtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100005,
+    "basic_info": {
+     "name": "Mahalaxmi Drug House",
+     "primary_domain": "mahalaxmidrughouse.example",
+     "website": "https://www.mahalaxmidrughouse.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Mahārāshtra, India",
+     "street_address": "Nagpur, Mahārāshtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100006,
+    "basic_info": {
+     "name": "Gurukrupa Pharma Traders",
+     "primary_domain": "gurukrupapharmatraders.example",
+     "website": "https://www.gurukrupapharmatraders.example",
+     "professional_network_url": null,
+     "employee_count_range": "11-50"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Maharashtra, India",
+     "street_address": "Nagpur, Maharashtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100007,
+    "basic_info": {
+     "name": "Om Sai Surgicals",
+     "primary_domain": "omsaisurgicals.example",
+     "website": "https://www.omsaisurgicals.example",
+     "professional_network_url": null,
+     "employee_count_range": "11-50"
+    },
+    "locations": {
+     "headquarters": "Mahal (Nagpur), Maharashtra, India",
+     "street_address": "Central Avenue, Mahal (Nagpur), Maharashtra",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100008,
+    "basic_info": {
+     "name": "Balaji Medical Agency",
+     "primary_domain": null,
+     "website": "https://wa.me/919000000107",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Maharashtra, India",
+     "street_address": "Nagpur, Maharashtra, India",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100009,
+    "basic_info": {
+     "name": "Shivam Pharma Link",
+     "primary_domain": "shivampharmalink.example",
+     "website": "https://www.shivampharmalink.example",
+     "professional_network_url": null,
+     "employee_count_range": "11-50"
+    },
+    "locations": {
+     "headquarters": "Abhyankar Nagar, Khare Town, Shankar Nagar, V R C E, Gokulpeth, Giripeth, Maharashtra, India",
+     "street_address": "HO.NO. 1016 / PL.NO. 377 Nakshatra, Abhyankar Nagar, Khare Town, Shankar Nagar, V R C E, Gokulpeth, Giripeth, Maharashtra",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100010,
+    "basic_info": {
+     "name": "Krishna Drug Distributors",
+     "primary_domain": "krishnadrugdistributors.example",
+     "website": "https://www.krishnadrugdistributors.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Maharashtra, India",
+     "street_address": "Gandhibagh Market Road, Nagpur, Maharashtra",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100011,
+    "basic_info": {
+     "name": "Ruchi Medicals",
+     "primary_domain": "ruchimedicals.example",
+     "website": "https://www.ruchimedicals.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Nagpur, Mahārāshtra, India",
+     "street_address": "Flat no 301 , Ram Apt Tiranga Square, Nagpur, Mahārāshtra",
+     "city": "Nagpur"
+    }
+   },
+   {
+    "crustdata_company_id": 9100012,
+    "basic_info": {
+     "name": "Navjeevan Pharma",
+     "primary_domain": "navjeevanpharma.example",
+     "website": "https://www.navjeevanpharma.example",
+     "professional_network_url": null,
+     "employee_count_range": "2-10"
+    },
+    "locations": {
+     "headquarters": "Netaji Market, Patwardhan Ground, Hitavada, Sitabuldi, Congress Nagar (Nagpur), Dhantoli, Maharashtra, India",
+     "street_address": "Hump Yard Road Jaiswal House, Netaji Market, Patwardhan Ground, Hitavada, Sitabuldi, Congress Nagar (Nagpur), Dhantoli, Maharashtra",
+     "city": "Nagpur"
+    }
+   }
+  ],
+  "next_cursor": null,
+  "total_count": null
+ },
+ "/person/search": {
+  "profiles": [
+   {
+    "crustdata_person_id": 9200001,
+    "basic_profile": {
+     "name": "Rakesh Agrawal",
+     "current_title": "Partner"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Shree Ganesh Pharma Distributors",
+        "title": "Partner",
+        "is_default": true,
+        "crustdata_company_id": 9100001,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200002,
+    "basic_profile": {
+     "name": "Manoj Agrawal",
+     "current_title": "Partner"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Shree Ganesh Pharma Distributors",
+        "title": "Partner",
+        "is_default": true,
+        "crustdata_company_id": 9100001,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200003,
+    "basic_profile": {
+     "name": "Sunita Deshmukh",
+     "current_title": "Proprietor"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Vidarbha Medical Agencies",
+        "title": "Proprietor",
+        "is_default": true,
+        "crustdata_company_id": 9100002,
+        "company_status": "active",
+        "company_headcount_range": "2-10",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200004,
+    "basic_profile": {
+     "name": "Pravin Thakre",
+     "current_title": "Sales Manager"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Orange City Pharma",
+        "title": "Sales Manager",
+        "is_default": true,
+        "crustdata_company_id": 9100003,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200005,
+    "basic_profile": {
+     "name": "Amit Jaiswal",
+     "current_title": "Director"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Orange City Pharma",
+        "title": "Director",
+        "is_default": true,
+        "crustdata_company_id": 9100003,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200006,
+    "basic_profile": {
+     "name": "Neha Bhoyar",
+     "current_title": "Founder"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Sai Krupa Medicos",
+        "title": "Founder",
+        "is_default": true,
+        "crustdata_company_id": 9100004,
+        "company_status": "active",
+        "company_headcount_range": "2-10",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200007,
+    "basic_profile": {
+     "name": "Vikas Gupta",
+     "current_title": "Owner"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Mahalaxmi Drug House",
+        "title": "Owner",
+        "is_default": true,
+        "crustdata_company_id": 9100005,
+        "company_status": "active",
+        "company_headcount_range": "2-10",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200008,
+    "basic_profile": {
+     "name": "Kiran Wankhede",
+     "current_title": "Quality Assurance Executive"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Gurukrupa Pharma Traders",
+        "title": "Quality Assurance Executive",
+        "is_default": true,
+        "crustdata_company_id": 9100006,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200009,
+    "basic_profile": {
+     "name": "Sanjay Kale",
+     "current_title": "Business Development Manager"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Om Sai Surgicals",
+        "title": "Business Development Manager",
+        "is_default": true,
+        "crustdata_company_id": 9100007,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200010,
+    "basic_profile": {
+     "name": "Deepak Meshram",
+     "current_title": "Managing Partner"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Shivam Pharma Link",
+        "title": "Managing Partner",
+        "is_default": true,
+        "crustdata_company_id": 9100009,
+        "company_status": "active",
+        "company_headcount_range": "11-50",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "crustdata_person_id": 9200011,
+    "basic_profile": {
+     "name": "Pooja Raut",
+     "current_title": "Accountant"
+    },
+    "experience": {
+     "employment_details": {
+      "current": [
+       {
+        "name": "Krishna Drug Distributors",
+        "title": "Accountant",
+        "is_default": true,
+        "crustdata_company_id": 9100010,
+        "company_status": "active",
+        "company_headcount_range": "2-10",
+        "company_professional_network_industry": "Wholesale Drugs and Sundries",
+        "company_headquarters_country": "India"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "next_cursor": null,
+  "total_count": 11,
+  "total_count_relation": null,
+  "remarks": []
+ },
+ "/person/contact/enrich": [
+  {
+   "matched_on": "9200001",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00101"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000101",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200001
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200002",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [],
+       "phone_numbers_info": []
+      },
+      "crustdata_person_id": 9200002
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200003",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00102"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000102",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200003
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200004",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [],
+       "phone_numbers_info": []
+      },
+      "crustdata_person_id": 9200004
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200005",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00103"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000103",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200005
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200006",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [],
+       "phone_numbers_info": []
+      },
+      "crustdata_person_id": 9200006
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200007",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00104"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000104",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200007
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200008",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [],
+       "phone_numbers_info": []
+      },
+      "crustdata_person_id": 9200008
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200009",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00105"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000105",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200009
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200010",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [
+        "+91 90000 00106"
+       ],
+       "phone_numbers_info": [
+        {
+         "country_code": "+91",
+         "country": "IN",
+         "phone_number": "9000000106",
+         "extension": null,
+         "type": "mobile"
+        }
+       ]
+      },
+      "crustdata_person_id": 9200010
+     }
+    }
+   ]
+  },
+  {
+   "matched_on": "9200011",
+   "match_type": "crustdata_person_id",
+   "match_status": "matched",
+   "matches": [
+    {
+     "confidence_score": 1.0,
+     "person_data": {
+      "contact": {
+       "phone_numbers": [],
+       "phone_numbers_info": []
+      },
+      "crustdata_person_id": 9200011
+     }
+    }
+   ]
+  }
+ ]
+}
